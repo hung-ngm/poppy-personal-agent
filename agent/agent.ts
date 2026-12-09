@@ -1,7 +1,9 @@
 import { defineAgent } from "eve";
+import { anthropic } from "eve/models/anthropic";
 
 export default defineAgent({
-  model: "anthropic/claude-sonnet-5",
+  // Calls Anthropic directly with ANTHROPIC_API_KEY instead of AI Gateway.
+  model: anthropic("claude-sonnet-5"),
   experimental: {
     workflow: {
       // The web app stores only a session id per thread and reloads the
