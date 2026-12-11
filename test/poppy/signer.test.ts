@@ -29,7 +29,7 @@ describe("client assertion", () => {
     await expect(jwtVerify(token, jwks, { algorithms: ["ES256"], audience: `${ISSUER}/`, issuer: CLIENT_ID })).rejects.toThrow();
   });
 
-  it("has exactly the header and claims the protocol names, and lives 60 seconds", async () => {
+  it("uses typ JWT, not 7523bis client-authentication+jwt, for interop, with exactly the protocol's claims and a 60-second life", async () => {
     const { signer } = await signerFor();
     const token = await signer.signClientAssertion({ audience: ISSUER });
     expect(decodeProtectedHeader(token)).toEqual({ alg: "ES256", typ: "JWT", kid: signer.kid });

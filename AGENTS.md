@@ -34,6 +34,10 @@ personal-agent-template/
 - [Customization](docs/CUSTOMIZATION.md) — Rename agent, add tools, integrations
 - [README](README.md) — Quick start and feature overview
 
+## Code comments
+
+Write no comments in code. When code seems to need one, carry the reason in a name, a type, a constant, or a test, and put the history in the commit message. Before committing, delete every comment the change adds.
+
 ## Eve Framework
 
 This project uses Eve with a Nuxt frontend (`eve/nuxt` module). Before writing agent code, read the relevant guide in `node_modules/eve/docs/` — start with `docs/README.md`, which maps each task to its page.

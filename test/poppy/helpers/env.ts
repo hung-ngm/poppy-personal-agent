@@ -18,7 +18,6 @@ export function newKek(): string {
   return randomBytes(32).toString("base64");
 }
 
-// BETTER_AUTH_URL and VERCEL are managed too, because the config reads them.
 export async function withPoppyEnv(
   overrides: Partial<Record<PoppyVariable, string | undefined>> = {},
 ): Promise<{ kid: string; restore(): void }> {

@@ -1,4 +1,3 @@
-// Messages name a variable and a reason, never a value.
 export class PoppyConfigError extends Error {
   readonly variable: string;
   readonly reason: string;

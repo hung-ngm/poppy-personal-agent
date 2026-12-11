@@ -1,9 +1,3 @@
-// Prints a new Poppy root key set and KEK. Writes no file.
-//   pnpm -s poppy:keys             two dotenv lines on stdout
-//   pnpm -s poppy:keys --root-key  the JWK Set JSON only
-//   pnpm -s poppy:keys --kek       the base64 KEK only
-// The pipe modes print no trailing newline, so the stored value is exact.
-// The kid of a printed root key goes to stderr. It is public.
 import { randomBytes } from "node:crypto";
 import { calculateJwkThumbprint, exportJWK, generateKeyPair } from "jose";
 
