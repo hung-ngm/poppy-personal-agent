@@ -15,3 +15,6 @@ dist
 .nuxt
 .pnpm-store
 .env*
+
+# Reference repos cloned for research, never committed
+refs
