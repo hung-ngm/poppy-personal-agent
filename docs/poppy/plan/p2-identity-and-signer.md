@@ -341,7 +341,7 @@ With the four Poppy variables set, `https://<identity origin>/poppy/agent.json` 
 17. Write the test files listed under Verification. `test/poppy/boundary.test.ts` reads files with `node:fs` and checks two rules.
     - It walks the repo and skips `node_modules`, `.git`, `.nuxt`, `.output`, `.eve`, `.data`, `.vercel`, `refs`, and every `.env*` file.
     - The strings `POPPY_ROOT_KEY` and `POPPY_KEK` appear only under `server/utils/poppy/`, `scripts/poppy/`, `test/poppy/`, `docs/`, and in `AGENTS.md` and `GLOSSARY.md`.
-    - The identifiers `openSecret`, `sealSecret`, `deriveSubkey`, `parseKek`, `parseRootKeys`, `rootSigner` and `createRootSigner` appear only under `server/utils/poppy/` and `test/poppy/`.
+    - The identifiers `openSecret`, `sealSecret`, `deriveSubkey`, `parseKek`, `parseRootKeys`, `rootSigner` and `createRootSigner` appear only under `server/utils/poppy/`, `test/poppy/`, and `docs/`, because the plan itself names them.
 
 18. Run `pnpm test`, `pnpm typecheck` and `pnpm lint`.
 
@@ -432,7 +432,7 @@ Each file fails before P2, because the modules it imports do not exist, and pass
   - With `POPPY_KEK` deleted, both documents give 404.
   - An assertion from `rootSigner()` verifies against the parsed `"jwks"` body.
   - `guardIdentityOrigin` returns the config for `http://localhost:3000` and `undefined` for `http://127.0.0.1:3000`, for `http://localhost:3000/`, and when Poppy is off.
-- [ ] `test/poppy/boundary.test.ts` passes. Prove it can fail by adding `process.env.POPPY_KEK` to `server/utils/profile.ts`, running it, seeing it fail, and reverting.
+- [x] `test/poppy/boundary.test.ts` passes. Prove it can fail by adding `process.env.POPPY_KEK` to `server/utils/profile.ts`, running it, seeing it fail, and reverting.
 
 ### Live
 
