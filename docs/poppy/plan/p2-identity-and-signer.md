@@ -406,7 +406,7 @@ Each file fails before P2, because the modules it imports do not exist, and pass
   - `localhost:4010` in the allowlist gives `loopbackEntry: "localhost:4010"` off Vercel. With `VERCEL=1` and an `https://` identity origin it gives `undefined`. Two loopback entries give `undefined`.
   - The entries `https://a.example`, `a.example/x`, `*.example.com`, `a.example.` and `a.example:8443` each give `undefined`.
   - `isAllowedDomain` with `www.cliffside-retail.com` listed accepts `WWW.Cliffside-Retail.com` and refuses `cliffside-retail.com` and `www.cliffside-retail.com.evil.test`.
-- [ ] `test/poppy/root-key.test.ts`.
+- [x] `test/poppy/root-key.test.ts`.
   - A generated key set parses, and each `kid` equals `calculateJwkThumbprint` of that key's public members.
   - A set of two keys parses into two entries in order.
   - Each of these throws `PoppyConfigError` naming `POPPY_ROOT_KEY`. A bare JWK. An empty set. Two keys with one `kid`. A key with a wrong `kid`. No `kid`. `crv` `P-384`. An RSA key. `alg` `ES384`. No `d`. An extra member. `x` and `y` from one key with `d` from another.
@@ -418,7 +418,7 @@ Each file fails before P2, because the modules it imports do not exist, and pass
   - Opening with another context throws `PoppySecretError`. So do a flipped ciphertext byte, a truncated envelope, and a `v2.` prefix.
   - A KEK of 31 bytes, and one with a stray character, turns Poppy off, and `sealSecret` then throws `PoppyNotConfiguredError`.
   - No error message contains the plaintext or the context.
-- [ ] `test/poppy/signer.test.ts`. Verify with `jwtVerify` and `createLocalJWKSet(await signer.publicJwks())`, never with signer code.
+- [x] `test/poppy/signer.test.ts`. Verify with `jwtVerify` and `createLocalJWKSet(await signer.publicJwks())`, never with signer code.
   - The client assertion verifies with `algorithms: ["ES256"]`, `audience: "https://issuer.example"` and `issuer: clientId`. With audience `https://issuer.example/` it fails.
   - Its header is exactly `{ alg: "ES256", typ: "JWT", kid }`. Its payload keys are exactly `iss`, `sub`, `aud`, `iat`, `exp` and `jti`. `sub` equals `iss`. `exp - iat` is 60.
   - `jti` decodes to 16 bytes, and 1,000 assertions have 1,000 distinct `jti` values.

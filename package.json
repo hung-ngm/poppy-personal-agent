@@ -34,7 +34,8 @@
     "lint:fix": "eslint . --fix",
     "auth:schema": "npx auth@latest generate --config server/utils/auth.ts --output server/db/schema/auth.ts -y && eslint server/db/schema/auth.ts --fix",
     "test": "vitest run",
-    "poppy:mock": "node scripts/poppy/mock-company.ts"
+    "poppy:mock": "node scripts/poppy/mock-company.ts",
+    "poppy:keys": "node scripts/poppy/generate-keys.mjs"
   },
   "dependencies": {
     "@ai-sdk/mcp": "^2.0.93",
