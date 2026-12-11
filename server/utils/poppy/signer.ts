@@ -1,10 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { importJWK, SignJWT } from "jose";
+import { poppyConfig } from "./config";
+import type { PoppyConfig } from "./config";
+import { parseRootKeys } from "./root-key";
 import type { EcPublicJwk, RootKeyMaterial, RootPublicJwk } from "./root-key";
 
 export const CLIENT_ASSERTION_LIFETIME_SECONDS = 60;
 export const MAX_DELEGATION_LIFETIME_SECONDS = 86_400;
-// The Operator's interop choice. 7523bis-11 §4 recommends "client-authentication+jwt".
 export const CLIENT_ASSERTION_TYP = "JWT";
 const DELEGATION_TYP = "poppy-delegation+jwt";
 const MIN_DELEGATION_REMAINING_SECONDS = 300;
@@ -73,4 +75,16 @@ export function createRootSigner(keys: readonly RootKeyMaterial[], clientId: str
         .sign(await key());
     },
   };
+}
+
+let signerForConfig: { config: PoppyConfig; signer: Promise<RootSigner> } | undefined;
+
+export async function rootSigner(): Promise<RootSigner | undefined> {
+  const config = await poppyConfig();
+  if (!config) return undefined;
+  if (signerForConfig?.config !== config) {
+    const signer = parseRootKeys(process.env.POPPY_ROOT_KEY!).then((keys) => createRootSigner(keys, config.clientId));
+    signerForConfig = { config, signer };
+  }
+  return signerForConfig.signer;
 }

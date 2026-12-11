@@ -365,6 +365,8 @@ The trade-offs.
 - **Whitespace.** `vercel env add` from a pipe may keep a trailing newline (guess). Trimming changes no meaning. Refusing is stricter and noisier.
 - **What counts as Vercel.** The caller passes `onVercel` from `VERCEL === "1"`. A `NODE_ENV` check would also catch `nuxt preview` on a laptop and refuse loopback there.
 
+**Chosen.** The value must already equal `new URL(raw).origin`, so every non-canonical form is refused rather than normalized: a trailing slash, `:443`, a path, a query, a fragment, userinfo, upper case, and surrounding whitespace. HTTPS is accepted anywhere. Plain HTTP is accepted only for the host `localhost` off Vercel, so `127.0.0.1` is refused and one loopback spelling stays in step with `BETTER_AUTH_URL`.
+
 ## Result you see
 
 - `curl -s https://<identity origin>/poppy/agent.json` prints the five-field document whose `client_id` is that exact URL.
@@ -378,7 +380,7 @@ The trade-offs.
 
 Each file fails before P2, because the modules it imports do not exist, and passes after.
 
-- [ ] `test/poppy/identity-origin.test.ts`. Table for the owner-written piece. Rows marked "owner" are filled in by the owner with the choice they made.
+- [x] `test/poppy/identity-origin.test.ts`. Table for the owner-written piece. Rows marked "owner" are filled in by the owner with the choice they made.
 
   | `raw` | `onVercel` | Expected |
   |---|---|---|
@@ -391,12 +393,12 @@ Each file fails before P2, because the modules it imports do not exist, and pass
   | `http://agent.example.com` | `false` | `undefined` |
   | `http://localhost:3000` | `false` | same string |
   | `http://localhost:3000` | `true` | `undefined` |
-  | `http://127.0.0.1:3000` | `false` | owner |
-  | `https://Agent.Example.com` | `true` | owner |
-  | `"https://agent.example.com\n"` | `true` | owner |
+  | `http://127.0.0.1:3000` | `false` | `undefined` (owner) |
+  | `https://Agent.Example.com` | `true` | `undefined` (owner) |
+  | `"https://agent.example.com\n"` | `true` | `undefined` (owner) |
   | `undefined` and `""` | either | `undefined` |
 
-- [ ] `test/poppy/config.test.ts`.
+- [x] `test/poppy/config.test.ts`.
   - With all four variables valid, `clientId`, `jwksUri` and `redirectUri` equal the identity origin plus `/poppy/agent.json`, `/poppy/jwks.json` and `/poppy/callback`.
   - `" A.example , b.example,, "` gives `["a.example", "b.example"]`.
   - Each of the four variables unset, and each blank, gives `undefined`. That is eight cases.
@@ -411,7 +413,7 @@ Each file fails before P2, because the modules it imports do not exist, and pass
   - A set of two keys parses into two entries in order.
   - Each of these throws `PoppyConfigError` naming `POPPY_ROOT_KEY`. A bare JWK. An empty set. Two keys with one `kid`. A key with a wrong `kid`. No `kid`. `crv` `P-384`. An RSA key. `alg` `ES384`. No `d`. An extra member. `x` and `y` from one key with `d` from another.
   - `publicJwk` has exactly the seven members and no `d`.
-- [ ] `test/poppy/kek.test.ts`.
+- [x] `test/poppy/kek.test.ts`.
   - `deriveSubkey` returns 32 bytes, the same bytes for the same `info`, and other bytes for another `info`.
   - Round trip of an ASCII string and of a string with multi-byte characters.
   - Two seals of the same plaintext differ.
@@ -425,7 +427,7 @@ Each file fails before P2, because the modules it imports do not exist, and pass
   - The delegation verifies with `typ: "poppy-delegation+jwt"`. Its payload keys are exactly `iss`, `cnf`, `iat`, `exp` and `jti`. `iat % 3600` is 0. `exp - iat` equals the lifetime. `cnf.jwk` has exactly `kty`, `crv`, `x` and `y`.
   - A delegated key with `d` throws. Lifetimes 0, -1, 1.5 and 86,401 throw. 86,400 works. A 3,600-second lifetime at 10:59:00 throws, because only 60 seconds would remain.
   - With a two-key set, `publicJwks()` returns both keys, `kid` is the first key's, and every token verifies with the first key only.
-- [ ] `test/poppy/identity.test.ts`.
+- [x] `test/poppy/identity.test.ts`.
   - `"agent"` on `http://localhost:3000` gives 200, the three headers exactly, and a body that parses to exactly the five fields with the values in step 11.
   - `"jwks"` gives 200, one key with exactly seven members, and a body with no `"d"` anywhere.
   - Origins `http://127.0.0.1:3000` and `http://localhost:3000/` give 404, `cache-control: no-store`, and an empty body.
