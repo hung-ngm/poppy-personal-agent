@@ -136,6 +136,46 @@ See [Customization](./CUSTOMIZATION.md#integrations) for setup steps.
 
 GitHub tools use per-user OAuth via Vercel Connect. Connect in **Settings → Integrations**, and the tools are available from the next message — the extension resolves them before every model call, so no new chat is needed.
 
+## Poppy (optional)
+
+Poppy makes the deployment a Personal Agent that Companies can identify. It is on only when all four `POPPY_*` variables below are set and valid. When it is off, `/poppy/agent.json` and `/poppy/jwks.json` answer 404 and the rest of the app is unchanged. An invalid value turns Poppy off and logs one line, `[poppy] off: <VARIABLE> <reason>`, that never contains the value. Only `server/utils/poppy/` reads these variables. Nothing under `agent/` reads them.
+
+| Variable | Value | Set in | Read by |
+|---|---|---|---|
+| `POPPY_IDENTITY_ORIGIN` | The identity origin, such as `https://agent.example.com`. No trailing slash. Must equal the origin of `BETTER_AUTH_URL`. | Production, local | Nuxt |
+| `POPPY_ROOT_KEY` | The ES256 root keys as a JWK Set, `{"keys":[...]}`. The first key signs. Every key is published. Add with `--sensitive`. | Production, local | Nuxt |
+| `POPPY_KEK` | 32 random bytes, standard base64. Encrypts stored keys and tokens. Add with `--sensitive`. | Production, local | Nuxt |
+| `POPPY_COMPANY_ALLOWLIST` | Comma-separated Company domains, matched exactly. A domain that redirects needs both names, such as `cliffside-retail.com,www.cliffside-retail.com`. | Production, local | Nuxt |
+| `POPPY_LIVE_SMOKE` | `1` lets the live smoke script contact Cliffside Retail. | Your shell only | scripts |
+
+**Generate.** Pipe each secret straight into Vercel, so it never shows on screen. `vercel env add` reads the value from stdin. The script prints the key's `kid` to stderr. Record it, because it is public and the production check compares it.
+
+```bash
+pnpm -s poppy:keys --root-key | vercel env add POPPY_ROOT_KEY --environment production --sensitive
+pnpm -s poppy:keys --kek | vercel env add POPPY_KEK --environment production --sensitive
+```
+
+Keep `POPPY_KEK` in your own secret store as well. Losing it makes every stored key and token unreadable.
+
+**Production.** Set `POPPY_IDENTITY_ORIGIN` once. `https://<identity origin>/poppy/agent.json` becomes the `client_id`, and Companies tie every sign-in to it. Changing it makes a new Personal Agent, and every User signs in again at every Company. Only the identity origin answers the Poppy routes. The deployment's own `*.vercel.app` hosts answer 404.
+
+**Preview.** Do not set the Poppy variables for Preview. Preview and local builds talk to the Mock Company only.
+
+**Rotate the root key.** Add the new key as the second entry of the set and deploy. Wait one hour, the time Companies may cache the key set, then move the new key first. Remove the old key once the longest delegation it signed has expired, at most 24 hours later.
+
+**Local development.** A local key is never the production key. Plain `http://` and a loopback allowlist entry are accepted only off Vercel.
+
+```bash
+pnpm -s poppy:keys >> .env
+```
+
+Then add these lines, with `BETTER_AUTH_URL=http://localhost:3000`. `localhost:4010` is where `pnpm poppy:mock` serves the Mock Company from P3 on.
+
+```bash
+POPPY_IDENTITY_ORIGIN=http://localhost:3000
+POPPY_COMPANY_ALLOWLIST=localhost:4010
+```
+
 ## Local-only files
 
 These paths are gitignored and should never be committed:

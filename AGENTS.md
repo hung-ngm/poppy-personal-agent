@@ -10,11 +10,15 @@ Durable personal AI assistant built with Eve and Nuxt.
 | `pnpm dev` | Generate Nuxt types, then start Nuxt + Eve |
 | `pnpm build` | Production build |
 | `pnpm lint` | ESLint (`pnpm lint:fix` to autofix) |
-| `pnpm typecheck` | TypeScript check — app/server/shared plus `agent/` |
+| `pnpm typecheck` | TypeScript check — app/server/shared, `agent/`, and `test/` |
+| `pnpm test` | Vitest |
 | `pnpm build:agent` | Build the Eve agent on its own |
 | `pnpm auth:schema` | Regenerate the Better Auth Drizzle schema |
 | `pnpm db:generate` | Regenerate the auth schema, then the Drizzle migration |
 | `pnpm db:migrate` | Apply migrations |
+| `pnpm poppy:keys` | Print a new Poppy root key and KEK |
+| `pnpm poppy:mock` | Serve the Mock Company on `localhost:4010` |
+| `pnpm poppy:prod-check` | Check the app in production |
 
 ## Structure
 
