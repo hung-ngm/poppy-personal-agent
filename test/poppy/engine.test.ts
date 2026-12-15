@@ -327,6 +327,24 @@ describe("companyRequest with a Session target", () => {
     expect(protocolRequests()).toEqual([]);
   });
 
+  it("treats a URL under an API operation's server as a Session destination and nothing beside it", async () => {
+    const { start, target, protocolRequests } = await sessionEngine();
+    const apiTarget = { ...await target(), apiOperation: { serverUrl: "https://api.mock.test/shop", pathTemplate: "/products/{id}" } };
+    const get = (base: string, path?: string) => start({
+      step: "api_call",
+      method: "GET",
+      url: { base, path, params: { id: "sku-1" } },
+      headers: {},
+      body: undefined,
+      target: apiTarget,
+    });
+    expect(await get("https://api.mock.test/shop", "/products/{id}")).toMatchObject({ type: "answered", status: 200 });
+    for (const base of ["https://api.mock.test/shopping", "https://www.mock.test/shop", "https://api.mock.test/other"]) {
+      expect(await get(base)).toEqual({ type: "refused", reason: "not_session_destination" });
+    }
+    expect(protocolRequests().map((request) => request.path)).toEqual(["/shop/products/sku-1"]);
+  });
+
   it("starts one new Session after session_ended once and succeeds", async () => {
     const { start, protocolRequests, mock } = await sessionEngine({ sessionEnded: "once" });
     expect(await start()).toMatchObject({ type: "answered", status: 201 });

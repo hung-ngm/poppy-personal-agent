@@ -88,7 +88,7 @@ export function prepareSchema(schema: JsonSchema, dialect: SchemaDialect): JsonS
   return prepared;
 }
 
-function cleanPath(path: string): string {
+export function cleanPath(path: string): string {
   return path.replace(UNSAFE_PATH_CHARACTERS, "").slice(0, PROBLEM_PATH_LIMIT);
 }
 

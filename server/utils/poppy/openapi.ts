@@ -87,7 +87,7 @@ function oneLine(text: unknown, limit: number): string {
   return typeof text === "string" ? text.replace(/\s+/g, " ").trim().slice(0, limit) : "";
 }
 
-function usesAllowedScheme(deps: PoppyDeps, url: URL): boolean {
+export function usesAllowedScheme(deps: PoppyDeps, url: URL): boolean {
   if (url.protocol === "https:") return true;
   return url.protocol === "http:" && deps.config.loopbackEntry !== null && url.host === deps.config.loopbackEntry;
 }
@@ -169,7 +169,7 @@ function resolveServer(deps: PoppyDeps, server: JsonObject, documentUrl: URL): s
   return endpointKey(url);
 }
 
-function protocolEndpoints(company: CompanyRow): string[] {
+export function protocolEndpoints(company: CompanyRow): string[] {
   const { document } = company;
   const listed: unknown[] = [];
   for (const protocol of objects(isObject(document.agent) ? document.agent.protocols : undefined)) listed.push(protocol.endpoint);
