@@ -1,5 +1,7 @@
-import { and, asc, eq, isNull, or, sql } from "drizzle-orm";
-import { poppyAddedCompanies, poppyCompanies } from "../../db/schema/poppy";
+import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import {
+  poppyAddedCompanies, poppyCompanies, poppyConversations, poppyKeys, poppySessions, poppyWaits, poppyWireLog,
+} from "../../db/schema/poppy";
 import type { AddedCompanyRow, CompanyRow } from "../../db/schema/poppy";
 import type {
   CompanyText,
@@ -31,6 +33,7 @@ type Pair = { added: AddedCompanyRow; company: CompanyRow | null };
 type ProposeResult = PoppyToolResult<PoppyAddData>;
 type ConfirmOutcome = "added" | "not_found" | "not_allowed";
 type DeclineOutcome = "declined" | "not_found" | "already_added";
+type ForgetOutcome = "forgotten" | "not_found";
 
 const errorResult = (code: string, message: string): PoppyProposeResponse => ({ kind: "result", result: { status: "error", code, message } });
 
@@ -291,4 +294,23 @@ export async function declineAdd(deps: PoppyDeps, userId: LoginSessionUserId, id
   });
   if (outcome === "declined") await wake(deps, "add", id);
   return outcome;
+}
+
+export async function forgetCompany(deps: PoppyDeps, userId: LoginSessionUserId, id: string): Promise<ForgetOutcome> {
+  return await deps.db.transaction(async (tx): Promise<ForgetOutcome> => {
+    const [row] = await tx.select().from(poppyAddedCompanies).where(eq(poppyAddedCompanies.id, id)).for("update");
+    if (!row || row.userId !== userId) return "not_found";
+    const [company] = row.companyId === null
+      ? []
+      : await tx.select().from(poppyCompanies).where(eq(poppyCompanies.id, row.companyId));
+    const domains = [...new Set([row.requestedDomain, ...(company ? [company.domain, ...company.requestedDomains] : [])])];
+
+    await tx.delete(poppyConversations).where(eq(poppyConversations.addedCompanyId, id));
+    await tx.delete(poppySessions).where(eq(poppySessions.addedCompanyId, id));
+    if (row.companyUserId !== null) await tx.delete(poppyKeys).where(eq(poppyKeys.companyUserId, row.companyUserId));
+    await tx.delete(poppyWireLog).where(and(eq(poppyWireLog.userId, userId), inArray(poppyWireLog.company, domains)));
+    await tx.delete(poppyWaits).where(and(eq(poppyWaits.act, "add"), eq(poppyWaits.rowId, id)));
+    await tx.delete(poppyAddedCompanies).where(eq(poppyAddedCompanies.id, id));
+    return "forgotten";
+  });
 }

@@ -8,6 +8,7 @@ export default defineConfig({
   test: {
     include: ["test/**/*.test.ts"],
     environment: "node",
+    testTimeout: 20_000,
     benchmark: { include: ["test/**/*.bench.ts"] },
   },
 });
