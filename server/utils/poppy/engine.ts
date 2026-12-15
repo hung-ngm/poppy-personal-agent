@@ -5,6 +5,7 @@ import { isAllowedDomain, isBlockedDomain } from "./config";
 import type { PoppyDeps } from "./deps";
 import type { HttpMethod, SafeAnswer } from "./fetch";
 import { randomToken } from "./ids";
+import { dpopProof, rememberDpopNonce } from "./dpop";
 import { delegatedKeyFor } from "./keys";
 import { htuFor, signSessionJwt } from "./session-jwt";
 import { endSession, ensureSession } from "./sessions";
@@ -17,7 +18,8 @@ import type { WireRow } from "./wire-log";
 export type WireStep =
   | "poppy_json" | "supported_version" | "protected_resource" | "authorization_server"
   | "conversation_start" | "conversation_message" | "conversation_events" | "conversation_close"
-  | "api_document" | "api_call";
+  | "api_document" | "api_call"
+  | "oauth_par" | "oauth_token" | "oauth_revoke";
 
 export type CompanyUrl = {
   base: string;
@@ -50,6 +52,7 @@ export type CompanyRequest = {
   target?: SessionTarget;
   approval?: string;
   extensions?: string;
+  dpopKeyId?: string;
 };
 
 export type StoppedCode = "invalid_session" | "session_ended" | "version_unsupported" | "rate_limited" | "too_large" | "extensions_changed";
@@ -343,7 +346,11 @@ export async function companyRequest(deps: PoppyDeps, request: CompanyRequest): 
     const gate = hostGate(deps, request.company, rendered.url);
     if (gate) return refuse(gate, attempt);
 
-    const headers = { ...request.headers, ...(session ? await sessionHeaders(deps, request, session, rendered.url) : {}) };
+    const headers = {
+      ...request.headers,
+      ...(session ? await sessionHeaders(deps, request, session, rendered.url) : {}),
+      ...(request.dpopKeyId === undefined ? {} : { DPoP: await dpopProof(deps, request.dpopKeyId, { method: request.method, url: rendered.url.href }) }),
+    };
     const started = deps.now();
     const answer = await deps.fetch({
       method: request.method,
@@ -361,6 +368,10 @@ export async function companyRequest(deps: PoppyDeps, request: CompanyRequest): 
       resends++;
     };
 
+    if (answer.type === "answered") {
+      const nonce = answer.headers.get("dpop-nonce");
+      if (nonce !== null && request.dpopKeyId !== undefined) rememberDpopNonce(rendered.url.href, nonce);
+    }
     if (answer.type === "refused") return { type: "refused", reason: answer.reason };
     if (answer.type === "too_large") return { type: "stopped", code: "too_large" };
     if (answer.type === "never_sent" || answer.type === "maybe_sent") {
