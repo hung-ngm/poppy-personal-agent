@@ -30,6 +30,7 @@ export const DETAIL_BODY_BUDGET = 4_000;
 export const PARAM_SCHEMA_BUDGET = 300;
 export const API_CALL_CAPS = { timeoutMs: 30_000, maxBytes: 1_048_576 } as const;
 export const PATH_PARAM_LIMIT = 256;
+export const API_BODY_LIMIT = 262_144;
 
 const SCORES = { id: 3, path: 2, summary: 1 } as const;
 const SCOPE_UNSAFE = /[^A-Za-z0-9:._-]/g;

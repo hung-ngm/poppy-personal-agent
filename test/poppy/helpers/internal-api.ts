@@ -1,8 +1,9 @@
 import { vi } from "vitest";
+import { callApi, searchApi } from "../../../server/utils/poppy/api-call";
 import { listCompaniesForTool, proposeCompany } from "../../../server/utils/poppy/added-companies";
 import type { PoppyDeps } from "../../../server/utils/poppy/deps";
 import { isPoppyCallbackUrl, storeCallbackUrl, waitState } from "../../../server/utils/poppy/waits";
-import type { PoppyAct } from "../../../shared/types/poppy";
+import type { PoppyAct, PoppyApiCallInput, PoppyCallScope } from "../../../shared/types/poppy";
 
 export const TEST_INTERNAL_SECRET = "internal-test-secret";
 
@@ -29,6 +30,11 @@ export function serveInternalApi(deps: PoppyDeps | null): InternalCall[] {
     if (method === "POST" && path === "companies/propose") {
       const { domain, userId, eveSessionId, callId } = body as Record<string, string>;
       return json(200, await proposeCompany(deps, { userId: userId!, eveSessionId: eveSessionId!, callId: callId! }, domain!));
+    }
+    if (method === "POST" && (path === "api/search" || path === "api/call")) {
+      const { userId, eveSessionId, callId, ...input } = body as PoppyCallScope & PoppyApiCallInput;
+      const scope = { userId, eveSessionId, callId };
+      return json(200, path === "api/search" ? await searchApi(deps, scope, input) : await callApi(deps, scope, input));
     }
     if (method === "GET" && wait && !wait[3]) {
       const state = await waitState(deps, wait[1] as PoppyAct, wait[2]!, call.query.userId!);

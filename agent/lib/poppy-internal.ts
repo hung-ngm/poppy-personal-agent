@@ -3,6 +3,10 @@ import { CONNECT_USER_ISSUER } from "../../shared/connect.js";
 import type {
   CompanyText,
   PoppyAct,
+  PoppyApiCallData,
+  PoppyApiCallInput,
+  PoppyApiSearchData,
+  PoppyApiSearchInput,
   PoppyCallScope,
   PoppyCommitRequest,
   PoppyCompaniesData,
@@ -19,6 +23,8 @@ import { appOrigin, internalHeaders } from "./internal-api.js";
 
 export const INTERNAL_TIMEOUT_MS = 45_000;
 export const COMPANIES_TIMEOUT_MS = 20_000;
+export const API_SEARCH_TIMEOUT_MS = 20_000;
+export const API_CALL_TIMEOUT_MS = 120_000;
 export const WAIT_LIMIT_MS = 10 * 60 * 1000;
 export const MAX_READS = 40;
 export const RESULT_TEXT_LIMIT = 8_000;
@@ -71,27 +77,30 @@ export function notLinkedResult(): PoppyError {
   return { status: "error", code: "not_linked", message: "Link your account in Settings to use Poppy." };
 }
 
-async function companiesRoute(path: string, init: RequestInit = {}): Promise<Response> {
+async function companiesRoute(path: string, init: RequestInit = {}, timeoutMs = COMPANIES_TIMEOUT_MS): Promise<Response> {
   return fetch(`${appOrigin()}/api/internal/poppy/${path}`, {
     ...init,
     headers: internalHeaders(),
-    signal: AbortSignal.timeout(COMPANIES_TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   });
 }
 
-async function resultOf<T>(request: () => Promise<Response>): Promise<T | PoppyError> {
+const UNREACHABLE_MESSAGE = "The Poppy service could not be reached.";
+const CALL_UNREACHABLE_MESSAGE = "The request may or may not have reached the Company. Do not repeat it.";
+
+async function resultOf<T>(request: () => Promise<Response>, unreachable = UNREACHABLE_MESSAGE, failed?: string): Promise<T | PoppyError> {
   let response: Response;
   try {
     response = await request();
   }
   catch {
-    return { status: "error", code: "internal_unavailable", message: "The Poppy service could not be reached." };
+    return { status: "error", code: "internal_unavailable", message: unreachable };
   }
   if (response.ok) return await response.json() as T;
   if (response.status === 503 && await errorCodeOf(response) === POPPY_NOT_CONFIGURED) {
     return { status: "error", code: POPPY_NOT_CONFIGURED, message: "Poppy is not configured on this deployment." };
   }
-  return { status: "error", code: "internal_unavailable", message: `The Poppy service answered ${response.status}.` };
+  return { status: "error", code: "internal_unavailable", message: failed ?? `The Poppy service answered ${response.status}.` };
 }
 
 const isError = (value: object): value is PoppyError => "status" in value && value.status === "error";
@@ -107,6 +116,20 @@ export async function proposePoppyCompany(scope: PoppyCallScope, domain: string)
     body: JSON.stringify({ ...scope, domain }),
   }));
   return isError(response) ? { kind: "result", result: response } : response;
+}
+
+export async function searchPoppyApi(scope: PoppyCallScope, input: PoppyApiSearchInput): Promise<PoppyToolResult<PoppyApiSearchData>> {
+  return resultOf<PoppyToolResult<PoppyApiSearchData>>(() => companiesRoute("api/search", {
+    method: "POST",
+    body: JSON.stringify({ ...scope, ...input }),
+  }, API_SEARCH_TIMEOUT_MS));
+}
+
+export async function callPoppyApi(scope: PoppyCallScope, input: PoppyApiCallInput): Promise<PoppyToolResult<PoppyApiCallData>> {
+  return resultOf<PoppyToolResult<PoppyApiCallData>>(() => companiesRoute("api/call", {
+    method: "POST",
+    body: JSON.stringify({ ...scope, ...input }),
+  }, API_CALL_TIMEOUT_MS), CALL_UNREACHABLE_MESSAGE, CALL_UNREACHABLE_MESSAGE);
 }
 
 export async function readPoppyWait(userId: string, act: PoppyAct, id: string): Promise<PoppyWaitState | undefined> {
