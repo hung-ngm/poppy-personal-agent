@@ -47,3 +47,21 @@ export const poppyDiscoverBodySchema = z.object({
   userId: poppyCallScopeSchema.shape.userId,
   company: companyDomain,
 });
+
+const apiDomain = z.string().min(1).max(253);
+const apiIndex = z.number().int().min(0).max(19).optional();
+
+export const poppyApiSearchBodySchema = poppyCallScopeSchema.extend({
+  domain: apiDomain,
+  query: z.string().max(200).optional(),
+  operation: z.string().max(300).optional(),
+  api: apiIndex,
+});
+
+export const poppyApiCallBodySchema = poppyCallScopeSchema.extend({
+  domain: apiDomain,
+  operation: z.string().min(1).max(300),
+  api: apiIndex,
+  params: z.record(z.string().max(100), z.union([z.string().max(2000), z.number(), z.boolean()])).optional(),
+  body: z.union([z.record(z.string(), z.unknown()), z.array(z.unknown())]).optional(),
+});

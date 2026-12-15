@@ -40,6 +40,7 @@
   },
   "dependencies": {
     "@ai-sdk/mcp": "^2.0.93",
+    "@cfworker/json-schema": "^4.1.8",
     "@comark/nuxt": "^0.9.1",
     "@github-tools/eve-extension": "^0.12.0",
     "@nuxt/ui": "^4.11.0",
