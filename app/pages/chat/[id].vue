@@ -38,6 +38,7 @@ const {
 const { consumePendingOnMount } = useChatNavigation(chatId);
 const { resetTurnEventCounts } = useStreamLog();
 const { pendingChallenges, failedChallenges, tryResumeConnectedChallenges } = useAuthorizationChallenges();
+const connectorFailedChallenges = computed(() => failedChallenges.value.filter((challenge) => !isPoppyChallenge(challenge)));
 
 const input = ref("");
 
@@ -136,16 +137,24 @@ function handleInputResponses(responses: Parameters<typeof respond>[0]) {
           </UChatMessages>
 
           <div
-            v-if="pendingChallenges.length || failedChallenges.length"
+            v-if="pendingChallenges.length || connectorFailedChallenges.length"
             class="space-y-2"
           >
-            <AgentAuthorizationRequest
+            <template
               v-for="challenge in pendingChallenges"
               :key="`pending-${challenge.name}`"
-              :challenge="challenge"
-            />
+            >
+              <PoppyActCard
+                v-if="isPoppyChallenge(challenge)"
+                :challenge="challenge"
+              />
+              <AgentAuthorizationRequest
+                v-else
+                :challenge="challenge"
+              />
+            </template>
             <AgentAuthorizationRequest
-              v-for="challenge in failedChallenges"
+              v-for="challenge in connectorFailedChallenges"
               :key="`failed-${challenge.name}`"
               :challenge="challenge"
             />

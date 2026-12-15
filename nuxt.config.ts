@@ -1,3 +1,5 @@
+import { poppyVariablesPresent } from "./server/utils/poppy/config";
+
 const privateNoStore = { "cache-control": "private, no-store" } as const;
 const noStore = { "cache-control": "no-store" } as const;
 
@@ -27,6 +29,8 @@ export default defineNuxtConfig({
     "/api/slack/**": { headers: privateNoStore },
     "/api/integrations/**": { headers: privateNoStore },
     "/eve/v1/**": { headers: noStore },
+    "/poppy/add/**": { ssr: true, headers: privateNoStore },
+    "/api/poppy/**": { headers: privateNoStore },
   },
   vite: {
     optimizeDeps: {
@@ -89,6 +93,7 @@ export default defineNuxtConfig({
     betterAuthUrl: process.env.BETTER_AUTH_URL,
     public: {
       siteUrl: process.env.NUXT_PUBLIC_SITE_URL || "",
+      poppyEnabled: poppyVariablesPresent(),
     },
   },
 });

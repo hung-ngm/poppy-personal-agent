@@ -96,8 +96,16 @@ async function buildConfig(env: NodeJS.ProcessEnv): Promise<PoppyConfig | undefi
 
 const configsByValuesHash = new Map<string, Promise<PoppyConfig | undefined>>();
 
+function poppyVariables(env: NodeJS.ProcessEnv) {
+  return [env.POPPY_IDENTITY_ORIGIN, env.POPPY_ROOT_KEY, env.POPPY_KEK, env.POPPY_COMPANY_ALLOWLIST];
+}
+
+export function poppyVariablesPresent(env: NodeJS.ProcessEnv = process.env): boolean {
+  return !poppyVariables(env).some(isBlank);
+}
+
 export function poppyConfig(env: NodeJS.ProcessEnv = process.env): Promise<PoppyConfig | undefined> {
-  const values = [env.POPPY_IDENTITY_ORIGIN, env.POPPY_ROOT_KEY, env.POPPY_KEK, env.POPPY_COMPANY_ALLOWLIST];
+  const values = poppyVariables(env);
   if (values.some(isBlank)) return Promise.resolve(undefined);
 
   const valuesHash = createHash("sha256").update(JSON.stringify([...values, env.BETTER_AUTH_URL, env.VERCEL])).digest("hex");

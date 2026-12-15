@@ -1,9 +1,11 @@
 <script setup lang="ts">
 const route = useRoute();
+const { poppyEnabled } = useRuntimeConfig().public;
 
 const items = [
   { label: "Profile", to: "/settings/profile", icon: "i-lucide-user-round" },
   { label: "Integrations", to: "/settings/integrations", icon: "i-lucide-plug" },
+  ...(poppyEnabled ? [{ label: "Companies", to: "/settings/companies", icon: "i-lucide-building-2" }] : []),
 ];
 
 function isActive(path: string) {
