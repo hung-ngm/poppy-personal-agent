@@ -147,3 +147,8 @@ export const poppyWireLog = pgTable("poppy_wire_log", {
 }, (t) => [
   index("poppy_wire_log_user_company_idx").on(t.userId, t.company),
 ]);
+
+export type CompanyRow = typeof poppyCompanies.$inferSelect;
+export type AddedCompanyRow = typeof poppyAddedCompanies.$inferSelect;
+export type SessionRow = typeof poppySessions.$inferSelect;
+export type ConversationRow = typeof poppyConversations.$inferSelect;
