@@ -1,0 +1,149 @@
+import { sql } from "drizzle-orm";
+import {
+  bigint, boolean, check, index, integer, jsonb, pgTable, smallint, text, timestamp, uniqueIndex,
+} from "drizzle-orm/pg-core";
+import { user } from "./auth";
+import type { EcPublicJwk } from "../../utils/poppy/root-key";
+
+export type CompanyMetadata = {
+  documentUrl: string;
+  documentVersion: string;
+  issuer: string | null;
+  conversationEndpoint: string | null;
+  sessionDestinations: string[];
+  extensions: string[];
+  protectedResourceMetadata: Record<string, unknown> | null;
+  issuerMetadata: Record<string, unknown> | null;
+};
+
+export type LastRequest = {
+  id: string;
+  kind: "message" | "close";
+  state: "sending" | "accepted" | "unknown";
+  at: string;
+};
+
+export type PendingRead = { key: string; cursor: string | null; eventIds: string[] };
+
+export const poppyCompanies = pgTable("poppy_companies", {
+  id: text("id").primaryKey(),
+  identifier: text("identifier").notNull(),
+  domain: text("domain").notNull(),
+  requestedDomains: text("requested_domains").array().notNull().default(sql`'{}'::text[]`),
+  name: text("name").notNull(),
+  document: jsonb("document").$type<Record<string, unknown>>().notNull(),
+  metadata: jsonb("metadata").$type<CompanyMetadata>(),
+  fetchedAt: timestamp("fetched_at").notNull(),
+  expiresAt: timestamp("expires_at").notNull(),
+  retryAfterUntil: timestamp("retry_after_until"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().$onUpdate(() => new Date()).notNull(),
+}, (t) => [
+  uniqueIndex("poppy_companies_identifier_idx").on(t.identifier),
+  index("poppy_companies_domain_idx").on(t.domain),
+]);
+
+export const poppyAddedCompanies = pgTable("poppy_added_companies", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  requestedDomain: text("requested_domain").notNull(),
+  companyId: text("company_id").references(() => poppyCompanies.id, { onDelete: "cascade" }),
+  status: text("status", { enum: ["proposed", "added", "declined"] }).notNull(),
+  companyUserId: text("company_user_id"),
+  decidedAt: timestamp("decided_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().$onUpdate(() => new Date()).notNull(),
+}, (t) => [
+  uniqueIndex("poppy_added_companies_user_company_idx").on(t.userId, t.companyId),
+  uniqueIndex("poppy_added_companies_user_domain_idx").on(t.userId, t.requestedDomain),
+  uniqueIndex("poppy_added_companies_company_user_id_idx").on(t.companyUserId),
+  check("poppy_added_companies_id_only_when_added",
+    sql`(${t.status} = 'added') = (${t.companyUserId} is not null)`),
+  check("poppy_added_companies_company_when_added",
+    sql`${t.status} <> 'added' or ${t.companyId} is not null`),
+]);
+
+export const poppyKeys = pgTable("poppy_keys", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  addedCompanyId: text("added_company_id").notNull()
+    .references(() => poppyAddedCompanies.id, { onDelete: "cascade" }),
+  companyUserId: text("company_user_id").notNull(),
+  kind: text("kind", { enum: ["delegated"] }).notNull(),
+  sealedPrivateJwk: text("sealed_private_jwk").notNull(),
+  publicJwk: jsonb("public_jwk").$type<EcPublicJwk>().notNull(),
+  thumbprint: text("thumbprint").notNull(),
+  delegation: text("delegation"),
+  delegationIat: timestamp("delegation_iat"),
+  delegationExp: timestamp("delegation_exp"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("poppy_keys_company_user_delegated_idx").on(t.companyUserId)
+    .where(sql`${t.kind} = 'delegated'`),
+  uniqueIndex("poppy_keys_thumbprint_idx").on(t.thumbprint),
+]);
+
+export const poppySessions = pgTable("poppy_sessions", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  addedCompanyId: text("added_company_id").notNull()
+    .references(() => poppyAddedCompanies.id, { onDelete: "cascade" }),
+  eveSessionId: text("eve_session_id").notNull(),
+  sid: text("sid").notNull(),
+  poppyVersion: text("poppy_version").notNull(),
+  poppyExtensions: text("poppy_extensions").notNull().default(""),
+  startedAt: timestamp("started_at").defaultNow().notNull(),
+  endedAt: timestamp("ended_at"),
+  endReason: text("end_reason", { enum: ["session_ended", "version_unsupported", "identity_changed", "extensions_changed"] }),
+}, (t) => [
+  uniqueIndex("poppy_sessions_sid_idx").on(t.sid),
+  uniqueIndex("poppy_sessions_live_idx").on(t.userId, t.addedCompanyId, t.eveSessionId)
+    .where(sql`${t.endedAt} is null`),
+]);
+
+export const poppyConversations = pgTable("poppy_conversations", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  addedCompanyId: text("added_company_id").notNull()
+    .references(() => poppyAddedCompanies.id, { onDelete: "cascade" }),
+  startRequestId: text("start_request_id").notNull(),
+  companyConversationId: text("company_conversation_id"),
+  endpoint: text("endpoint").notNull(),
+  protocolVersion: text("protocol_version").notNull(),
+  poppyExtensions: text("poppy_extensions").notNull().default(""),
+  cursor: text("cursor"),
+  handledEventIds: jsonb("handled_event_ids").$type<string[]>().notNull().default([]),
+  sentRequestIds: jsonb("sent_request_ids").$type<string[]>().notNull().default([]),
+  lastRequest: jsonb("last_request").$type<LastRequest>(),
+  pendingRead: jsonb("pending_read").$type<PendingRead>(),
+  working: boolean("working").notNull().default(false),
+  handoff: text("handoff", { enum: ["none", "pending"] }).notNull().default("none"),
+  responder: text("responder", { enum: ["agent", "human"] }).notNull().default("agent"),
+  closed: boolean("closed").notNull().default(false),
+  startedInEveSessionId: text("started_in_eve_session_id").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().$onUpdate(() => new Date()).notNull(),
+}, (t) => [
+  uniqueIndex("poppy_conversations_start_request_idx").on(t.userId, t.startRequestId),
+  uniqueIndex("poppy_conversations_company_id_idx").on(t.addedCompanyId, t.companyConversationId),
+  index("poppy_conversations_user_updated_idx").on(t.userId, t.updatedAt),
+]);
+
+export const poppyWireLog = pgTable("poppy_wire_log", {
+  id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+  at: timestamp("at").defaultNow().notNull(),
+  userId: text("user_id").references(() => user.id, { onDelete: "cascade" }),
+  company: text("company").notNull(),
+  sessionId: text("session_id").references(() => poppySessions.id, { onDelete: "set null" }),
+  step: text("step").notNull(),
+  method: text("method").notNull(),
+  origin: text("origin").notNull(),
+  path: text("path").notNull(),
+  status: smallint("status"),
+  errorCode: text("error_code"),
+  outcome: text("outcome", { enum: ["answered", "refused", "never_sent", "maybe_sent"] }).notNull(),
+  attempt: smallint("attempt").notNull(),
+  durationMs: integer("duration_ms").notNull(),
+}, (t) => [
+  index("poppy_wire_log_user_company_idx").on(t.userId, t.company),
+]);
