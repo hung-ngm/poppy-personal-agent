@@ -4,7 +4,7 @@ import { findAddedCompany } from "../../server/utils/poppy/added-companies";
 import type { PoppyDeps } from "../../server/utils/poppy/deps";
 import { createSafeFetch } from "../../server/utils/poppy/fetch";
 import { newLocalId } from "../../server/utils/poppy/ids";
-import { findOperation, loadApiIndex } from "../../server/utils/poppy/openapi";
+import { findOperation, loadApiIndex, NODE_BUDGET } from "../../server/utils/poppy/openapi";
 import type { ApiIndex, ApiOperation } from "../../server/utils/poppy/openapi";
 import { createMockCompany, expectNoViolations } from "./mock-company";
 import type { MockCompany } from "./mock-company";
@@ -95,6 +95,27 @@ async function syntheticSetup(serve: (url: URL) => Served, overrides: Partial<Po
   const deps = await baseDeps({ fetch, ...overrides });
   const alice = await insertUser(deps.db, "alice");
   return { deps, alice, requested };
+}
+
+const jsonBody = (ref: string) => ({ post: { requestBody: { content: { "application/json": { schema: { $ref: ref } } } }, responses: {} } });
+
+function fanOutSchemas(levels: number, enumSize: number): Record<string, unknown> {
+  const schemas: Record<string, unknown> = { D0: { type: "string", enum: Array.from({ length: enumSize }, (_, value) => `v${value}`) } };
+  for (let level = 1; level <= levels; level++) {
+    const previous = { $ref: `#/components/schemas/D${level - 1}` };
+    schemas[`D${level}`] = { anyOf: [previous, previous] };
+  }
+  return schemas;
+}
+
+function logicalNodes(value: unknown): number {
+  if (Array.isArray(value)) return value.reduce((sum: number, item) => sum + logicalNodes(item), 1);
+  if (typeof value === "object" && value !== null) return Object.values(value).reduce((sum: number, item) => sum + logicalNodes(item), 1);
+  return 1;
+}
+
+function indexNodes(index: ApiIndex): number {
+  return index.operations.reduce((sum, found) => sum + logicalNodes(found.params.map((param) => param.schema)) + logicalNodes(found.body?.schema ?? null), 0);
 }
 
 async function loadSynthetic(document: string, companyDocument: Record<string, unknown> = {}) {
@@ -232,6 +253,33 @@ describe("references and servers", () => {
       components: { schemas: { Node: { type: "object", properties: { name: { type: "string" }, child: { $ref: "#/components/schemas/Node" } } } } },
     })));
     expect(operation(index, "POST /tree").body?.schema).toEqual({ type: "object", properties: { name: { type: "string" }, child: {} } });
+  });
+
+  it("expands a reference fan-out within one document budget and in bounded time", async () => {
+    const document = openapi({
+      "/fan": jsonBody("#/components/schemas/D20"),
+      "/small": jsonBody("#/components/schemas/D0"),
+    }, { components: { schemas: fanOutSchemas(20, 20_000) } });
+    const { deps, alice } = await syntheticSetup(() => ({ body: document }));
+    const started = performance.now();
+    const index = indexOf(await loadApiIndex(deps, companyRow({}), alice));
+    expect(performance.now() - started).toBeLessThan(250);
+    expect(indexNodes(index)).toBeLessThanOrEqual(NODE_BUDGET);
+    expect(operation(index, "POST /fan")).toMatchObject({ unsupported: "too_complex", params: [], body: null });
+    expect(operation(index, "POST /small").unsupported).toBeNull();
+    expect(operation(index, "POST /small").body?.schema).toMatchObject({ type: "string" });
+  });
+
+  it("shares one node budget across the operations of a document", async () => {
+    const index = indexOf(await loadSynthetic(openapi({
+      "/first": jsonBody("#/components/schemas/D3"),
+      "/second": jsonBody("#/components/schemas/D3"),
+      "/tiny": { get: { parameters: [{ name: "q", in: "query", schema: { type: "string" } }], responses: {} } },
+    }, { components: { schemas: fanOutSchemas(3, Math.floor(NODE_BUDGET / 10)) } })));
+    expect(operation(index, "POST /first").unsupported).toBeNull();
+    expect(operation(index, "POST /second").unsupported).toBe("too_complex");
+    expect(operation(index, "GET /tiny").unsupported).toBeNull();
+    expect(indexNodes(index)).toBeLessThanOrEqual(NODE_BUDGET);
   });
 
   it("resolves a relative server against the document URL and fills server variables with defaults", async () => {

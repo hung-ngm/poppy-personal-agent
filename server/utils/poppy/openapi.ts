@@ -11,7 +11,7 @@ export type ApiParam = { name: string; in: "path" | "query" | "header"; required
 export type ApiChanges = "none" | "reversible" | "irreversible";
 
 export type UnsupportedReason =
-  | "remote_ref" | "server_url" | "server_origin" | "cookie_param" | "param_location" | "reserved_header" | "body_type" | "protocol_endpoint";
+  | "remote_ref" | "too_complex" | "server_url" | "server_origin" | "cookie_param" | "param_location" | "reserved_header" | "body_type" | "protocol_endpoint";
 
 export type ApiOperation = {
   api: number;
@@ -42,7 +42,9 @@ type JsonObject = Record<string, unknown>;
 type DocumentOperation = Omit<ApiOperation, "api">;
 type LoadedDocument = { dialect: SchemaDialect; operations: DocumentOperation[]; skipped: number; expiresAt: number };
 type CacheEntry = { settled: boolean; expiresAt: number; load: Promise<LoadedDocument | ApiError> };
-type RefContext = { root: JsonObject; remote: boolean; nodes: number };
+type Expansion = { value: unknown; nodes: number; height: number; remote: boolean };
+type RefMemo = { root: JsonObject; expanded: Map<string, Expansion | "pending"> };
+type DocumentBudget = { memo: RefMemo; left: number };
 
 export const API_DOCUMENT_CAPS = { timeoutMs: 10_000, maxBytes: 1_048_576 } as const;
 export const API_INDEX_TTL_S = { floor: 60, ceiling: 86_400, fallback: 600 } as const;
@@ -52,7 +54,7 @@ export const SUMMARY_LIMIT = 300;
 export const OPERATION_ID_LIMIT = 300;
 export const REF_DEPTH_LIMIT = 32;
 export const NESTING_LIMIT = 128;
-export const NODE_BUDGET = 20_000;
+export const NODE_BUDGET = 200_000;
 
 const OPENAPI_VERSION = /^3\.(0|1)\.\d+$/;
 const METHODS: readonly HttpMethod[] = ["GET", "PUT", "POST", "DELETE", "OPTIONS", "HEAD", "PATCH"];
@@ -61,7 +63,7 @@ const IDEMPOTENCY_KEY = /^idempotency-key$/i;
 const JSON_MEDIA_TYPE = /^application\/(?:[\w.-]+\+)?json(?:\s*;.*)?$/i;
 const SERVER_VARIABLE = /\{([^{}]+)\}/g;
 const UNSUPPORTED_ORDER: readonly UnsupportedReason[] = [
-  "remote_ref", "server_url", "server_origin", "cookie_param", "param_location", "reserved_header", "body_type", "protocol_endpoint",
+  "remote_ref", "too_complex", "server_url", "server_origin", "cookie_param", "param_location", "reserved_header", "body_type", "protocol_endpoint",
 ];
 const CHANGES_RANK: Record<ApiChanges, number> = { none: 0, reversible: 1, irreversible: 2 };
 
@@ -117,25 +119,50 @@ function pointerTarget(root: JsonObject, ref: string): unknown {
   return node;
 }
 
-function resolveRefs(value: unknown, context: RefContext, refs: readonly string[], depth: number): unknown {
-  if (Array.isArray(value)) {
-    if (depth >= NESTING_LIMIT) return [];
-    return value.map((item) => resolveRefs(item, context, refs, depth + 1));
+function leaf(value: unknown, remote = false): Expansion {
+  return { value, nodes: 1, height: 1, remote };
+}
+
+function overCap(): Expansion {
+  return { value: {}, nodes: Number.POSITIVE_INFINITY, height: 0, remote: false };
+}
+
+function expandRef(ref: string, memo: RefMemo, chain: number): Expansion {
+  if (!ref.startsWith("#/")) return leaf({}, true);
+  const known = memo.expanded.get(ref);
+  if (known !== undefined && known !== "pending") return known;
+  if (known === "pending" || chain >= REF_DEPTH_LIMIT) return leaf({});
+  memo.expanded.set(ref, "pending");
+  const expanded = expand(pointerTarget(memo.root, ref) ?? {}, memo, chain + 1, 0, NODE_BUDGET);
+  memo.expanded.set(ref, expanded);
+  return expanded;
+}
+
+function expand(value: unknown, memo: RefMemo, chain: number, depth: number, cap: number): Expansion {
+  if (!isObject(value) && !Array.isArray(value)) return leaf(value);
+  if (depth >= NESTING_LIMIT) return leaf(Array.isArray(value) ? [] : {});
+  let members = Object.entries(value);
+  let base: Expansion | undefined;
+  if (isObject(value) && typeof value.$ref === "string") {
+    base = expandRef(value.$ref, memo, chain);
+    if (base.nodes > cap) return overCap();
+    members = members.filter(([key]) => key !== "$ref");
+    if (!isObject(base.value) || members.length === 0) return base;
   }
-  if (!isObject(value)) return value;
-  if (++context.nodes > NODE_BUDGET || depth >= NESTING_LIMIT) return {};
-  const { $ref: ref, ...siblings } = value;
-  if (typeof ref === "string") {
-    if (!ref.startsWith("#/")) {
-      context.remote = true;
-      return {};
-    }
-    if (refs.includes(ref) || refs.length >= REF_DEPTH_LIMIT) return {};
-    const resolved = resolveRefs(pointerTarget(context.root, ref) ?? {}, context, [...refs, ref], depth + 1);
-    if (!isObject(resolved)) return resolved;
-    return { ...resolved, ...(resolveRefs(siblings, context, refs, depth + 1) as JsonObject) };
+  let nodes = base?.nodes ?? 1;
+  let height = base?.height ?? 1;
+  let remote = base?.remote ?? false;
+  const expanded: Array<[string, unknown]> = [];
+  for (const [key, item] of members) {
+    const child = expand(item, memo, chain, depth + 1, cap - nodes);
+    nodes += child.nodes;
+    if (nodes > cap) return overCap();
+    height = Math.max(height, child.height + 1);
+    remote ||= child.remote;
+    expanded.push([key, child.value]);
   }
-  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, resolveRefs(item, context, refs, depth + 1)]));
+  const own = Array.isArray(value) ? expanded.map(([, item]) => item) : Object.fromEntries(expanded);
+  return { value: base ? { ...(base.value as JsonObject), ...own } : own, nodes, height, remote };
 }
 
 function resolveServer(deps: PoppyDeps, server: JsonObject, documentUrl: URL): string | null {
@@ -210,13 +237,21 @@ function projectOperation(
   deps: PoppyDeps,
   input: {
     company: CompanyRow; root: JsonObject; documentUrl: URL; origins: string[]; endpoints: string[];
-    path: string; method: HttpMethod; pathItem: JsonObject; raw: JsonObject;
+    path: string; method: HttpMethod; pathItem: JsonObject; raw: JsonObject; budget: DocumentBudget;
   },
 ): DocumentOperation {
-  const context: RefContext = { root: input.root, remote: false, nodes: 0 };
-  const operation = resolveRefs(input.raw, context, [], 0) as JsonObject;
-  const pathItem = resolveRefs({ servers: input.pathItem.servers, parameters: input.pathItem.parameters }, context, [], 0) as JsonObject;
+  const { raw, budget } = input;
+  const walked = expand({
+    operation: { servers: raw.servers, parameters: raw.parameters, requestBody: raw.requestBody },
+    pathItem: { servers: input.pathItem.servers, parameters: input.pathItem.parameters },
+  }, budget.memo, 0, 0, budget.left);
+  const fits = walked.nodes <= budget.left && walked.height <= NESTING_LIMIT;
+  if (fits) budget.left -= walked.nodes;
+  const parts = walked.value as { operation: JsonObject; pathItem: JsonObject };
+  const operation = fits ? parts.operation : { servers: raw.servers };
+  const pathItem = fits ? parts.pathItem : { servers: input.pathItem.servers };
   const reasons = new Set<UnsupportedReason>();
+  if (!fits) reasons.add("too_complex");
 
   const server = objects(operation.servers)[0] ?? objects(pathItem.servers)[0] ?? objects(input.root.servers)[0] ?? { url: "/" };
   const serverUrl = resolveServer(deps, server, input.documentUrl);
@@ -241,16 +276,16 @@ function projectOperation(
   if (!supported) reasons.add("body_type");
   const staticPrefix = input.path.split("{")[0]!.replace(/\/+$/, "");
   if (serverUrl !== null && input.endpoints.some((endpoint) => isUnder(`${serverUrl}${staticPrefix}`, endpoint))) reasons.add("protocol_endpoint");
-  if (context.remote) reasons.add("remote_ref");
+  if (walked.remote) reasons.add("remote_ref");
 
-  const security = securityOf(Array.isArray(operation.security) ? operation.security : input.root.security);
-  const id = oneLine(operation.operationId, OPERATION_ID_LIMIT);
+  const security = securityOf(Array.isArray(raw.security) ? raw.security : input.root.security);
+  const id = oneLine(raw.operationId, OPERATION_ID_LIMIT);
   return {
     id: id === "" ? `${input.method} ${input.path}` : id,
     method: input.method,
     pathTemplate: input.path,
     serverUrl: serverUrl ?? "",
-    summary: oneLine(operation.summary, SUMMARY_LIMIT) || oneLine(operation.description, SUMMARY_LIMIT),
+    summary: oneLine(raw.summary, SUMMARY_LIMIT) || oneLine(raw.description, SUMMARY_LIMIT),
     params,
     body,
     signIn: security,
@@ -279,6 +314,7 @@ function documentOrigin(company: CompanyRow): string[] {
 function projectDocument(deps: PoppyDeps, company: CompanyRow, root: JsonObject, documentUrl: URL): { operations: DocumentOperation[]; skipped: number } {
   const endpoints = protocolEndpoints(company);
   const origins = [documentUrl.origin, ...documentOrigin(company)];
+  const budget: DocumentBudget = { memo: { root, expanded: new Map() }, left: NODE_BUDGET };
   const operations: DocumentOperation[] = [];
   let skipped = 0;
   for (const [path, rawItem] of Object.entries(isObject(root.paths) ? root.paths : {})) {
@@ -291,7 +327,7 @@ function projectDocument(deps: PoppyDeps, company: CompanyRow, root: JsonObject,
         skipped++;
         continue;
       }
-      operations.push(projectOperation(deps, { company, root, documentUrl, origins, endpoints, path, method, pathItem, raw }));
+      operations.push(projectOperation(deps, { company, root, documentUrl, origins, endpoints, path, method, pathItem, raw, budget }));
     }
   }
   return { operations, skipped };
