@@ -1127,9 +1127,9 @@ One message longer than `limit` must be cut whichever way you choose. `test/popp
 
 Every budget is a guess until the first measurement sets the baseline.
 
-- [ ] **Engine overhead per request.** Run `pnpm exec vitest bench --run test/poppy/perf/engine.bench.ts` with the in-process Mock Company on PGlite. The metric is `companyRequest` time minus the Mock Company's handler time. Fail when p95 is above 25 ms.
-- [ ] **Session JWT signing.** Same bench. The metric is `signSessionJwt` time. Fail when p95 is above 1 ms.
-- [ ] **Wire log insert with the cap.** Same bench, with 500 rows already in scope. The metric is `writeWireRow` time. Fail when p95 is above 8 ms.
+- [x] **Engine overhead per request.** Run `pnpm exec vitest bench --run test/poppy/perf/engine.bench.ts` with the in-process Mock Company on PGlite. The metric is `companyRequest` time minus the Mock Company's handler time. Fail when p95 is above 25 ms.
+- [x] **Session JWT signing.** Same bench. The metric is `signSessionJwt` time. Fail when p95 is above 1 ms.
+- [x] **Wire log insert with the cap.** Same bench, with 500 rows already in scope. The metric is `writeWireRow` time. Fail when p95 is above 8 ms.
 - [ ] **Internal hop.** Read `hop_ms` from the Cliffside Retail conversation run. Fail when p95 is above 400 ms.
 - [ ] **Cold discovery.** Read `discovery_ms` from the first `mark-added.ts` run after the deploy, which makes the first discovery. Fail when it is above 2,500 ms.
 - [x] **Replay growth.** In `wait-loop.test.ts`, run `workingStuck` with `capWait: 0` for the full limit. The metric is the count of `WaitIo` step calls plus pauses. Fail when it is above 83.
