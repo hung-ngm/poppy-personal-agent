@@ -7,7 +7,7 @@ import { poppyAddedCompanies, poppyWaits } from "../../server/db/schema/poppy";
 import { confirmAdd, declineAdd, proposeCompany } from "../../server/utils/poppy/added-companies";
 import type { PoppyDeps } from "../../server/utils/poppy/deps";
 import { openSecret } from "../../server/utils/poppy/kek";
-import { actPageUrl, storeCallbackUrl, waitState, wake, WAIT_CAP_MS } from "../../server/utils/poppy/waits";
+import { actPageUrl, isPoppyCallbackUrl, storeCallbackUrl, waitState, wake, WAIT_CAP_MS } from "../../server/utils/poppy/waits";
 import { createMockCompany, expectNoViolations } from "./mock-company";
 import type { MockCompany } from "./mock-company";
 import { fakeClock } from "./helpers/clock";
@@ -90,6 +90,13 @@ describe("the Nuxt half of the wait", () => {
     }
     expect(await deps.db.select().from(poppyWaits)).toEqual([]);
     expect(await park(deps, alice, id, "call_1", callbackUrl("a", "https://agent-prod.vercel.app"))).toBeDefined();
+  });
+
+  it("accepts the loopback host eve dev mints its callbacks on only while the identity origin is local", () => {
+    const devCallback = "http://127.0.0.1:59850/eve/v1/connections/poppy.add.x/callback/a/b";
+    expect(isPoppyCallbackUrl(testConfig({ identityOrigin: "http://localhost:3000" }), devCallback)).toBe(true);
+    expect(isPoppyCallbackUrl(testConfig(), devCallback)).toBe(false);
+    expect(isPoppyCallbackUrl(testConfig({ identityOrigin: "http://localhost:3000" }), "http://10.0.0.1:59850/eve/v1/connections/x/callback/a/b")).toBe(false);
   });
 
   it("refuses a missing row, another app user's row, and a settled row", async () => {

@@ -13,7 +13,7 @@ function askToForget(row: PoppyCompanyRow) {
   showForgetModal.value = true;
 }
 
-const isInitialLoad = computed(() => pending.value && !data.value);
+const isInitialLoad = computed(() => !data.value && !error.value);
 const added = computed(() => data.value?.added ?? []);
 const waiting = computed(() => data.value?.waiting ?? []);
 
@@ -131,7 +131,7 @@ async function confirmForget() {
                 variant="ghost"
                 size="xs"
                 icon="i-lucide-refresh-cw"
-                :loading="pending"
+                :loading="pending && !isInitialLoad"
                 aria-label="Refresh Companies"
                 @click="refresh()"
               />

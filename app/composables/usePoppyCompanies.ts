@@ -2,12 +2,20 @@ import type { PoppyCompanyRow } from "#shared/types/poppy";
 
 type PoppyCompanies = { added: PoppyCompanyRow[]; waiting: PoppyCompanyRow[] };
 
+const COMPANIES_KEY = "poppy-companies";
+
 export function usePoppyCompanies() {
   const forgetting = ref<string | null>(null);
-  const { data, pending, error, refresh } = useFetch<PoppyCompanies>("/api/poppy/companies", {
+  const { data, pending, error, refresh: refetch } = useFetch<PoppyCompanies>("/api/poppy/companies", {
+    key: COMPANIES_KEY,
     server: false,
     ...payloadCacheOptions,
   });
+
+  async function refresh() {
+    clearCachedPayloadData(COMPANIES_KEY);
+    await refetch();
+  }
 
   async function forget(id: string) {
     forgetting.value = id;

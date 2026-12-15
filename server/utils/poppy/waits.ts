@@ -53,15 +53,22 @@ function callbackOrigins(config: PoppyConfig): string[] {
   return production ? [config.identityOrigin, `https://${production}`] : [config.identityOrigin];
 }
 
+const EVE_DEV_HOST = "127.0.0.1";
+
+function isEveDevHost(config: PoppyConfig, url: URL): boolean {
+  return new URL(config.identityOrigin).protocol === "http:" && url.protocol === "http:" && url.hostname === EVE_DEV_HOST;
+}
+
 export function isPoppyCallbackUrl(config: PoppyConfig, url: string): boolean {
-  let origin: string;
+  let parsed: URL;
   try {
-    origin = new URL(url).origin;
+    parsed = new URL(url);
   }
   catch {
     return false;
   }
-  return isValidEveResumeUrl(url, origin) && callbackOrigins(config).includes(origin);
+  if (!isValidEveResumeUrl(url, parsed.origin)) return false;
+  return callbackOrigins(config).includes(parsed.origin) || isEveDevHost(config, parsed);
 }
 
 const sealContext = (id: string) => `poppy_waits.sealed_callback_url:${id}`;
