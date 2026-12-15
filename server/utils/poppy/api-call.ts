@@ -375,7 +375,7 @@ export async function callApi(deps: PoppyDeps, scope: PoppyCallScope, input: Pop
     ...(idempotencyKey === undefined ? {} : { "idempotency-key": idempotencyKey }),
   };
   const target: SessionTarget = {
-    scope: { userId: scope.userId, addedCompanyId: added.added.id, eveSessionId: scope.eveSessionId },
+    scope: { userId: scope.userId, addedCompanyId: added.added.id, eveSessionId: scope.eveSessionId, accountId: null },
     company: added.company,
     companyUserId: added.added.companyUserId!,
     apiOperation: { serverUrl: operation.serverUrl, pathTemplate: operation.pathTemplate },

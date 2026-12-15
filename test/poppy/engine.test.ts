@@ -268,7 +268,7 @@ async function sessionEngine(knobs: Partial<MockKnobs> = {}): Promise<SessionEng
   const target = async (userId = alice, eveSessionId = "eve_session_1"): Promise<SessionTarget> => {
     const found = await findAddedCompany(deps, userId, "mock.test");
     if (!found?.added.companyUserId) throw new Error(`${userId} has not added mock.test`);
-    return { scope: { userId, addedCompanyId: found.added.id, eveSessionId }, company: found.company, companyUserId: found.added.companyUserId };
+    return { scope: { userId, addedCompanyId: found.added.id, eveSessionId, accountId: null }, company: found.company, companyUserId: found.added.companyUserId };
   };
   const engine: SessionEngine = {
     mock,

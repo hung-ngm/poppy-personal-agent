@@ -24,6 +24,30 @@ export type PoppyProposeResponse =
 
 export type PoppyOffers = { agent: boolean; apis: Array<"openapi" | "mcp">; web: boolean };
 
+export type PoppyAccountSummary = {
+  id: string;
+  label: string | null;
+  status: "signed_in" | "signed_out";
+  signedOutBy: "user" | "company" | null;
+  scopes: string[];
+};
+
+export type PoppySignInErrorCode =
+  | "sign_in_unsupported"
+  | "sign_in_refused"
+  | "sign_in_declined"
+  | "sign_in_failed"
+  | "sign_in_expired"
+  | "signed_out"
+  | "account_choice_needed"
+  | "scope_not_granted"
+  | "scope_unknown"
+  | "company_unavailable";
+
+export type PoppyPark = { status: "park"; act: "sign_in"; signInId: string; url: string };
+
+export type PoppyInternalAnswer<T> = PoppyToolResult<T> | PoppyPark;
+
 export type PoppyCompaniesData = {
   added: Array<{ domain: string; addedAt: string; offers: PoppyOffers | null }>;
   waiting: Array<{ act: PoppyAct; domain: string; url: string }>;

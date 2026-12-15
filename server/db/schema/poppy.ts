@@ -4,6 +4,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { user } from "./auth";
 import type { EcPublicJwk } from "../../utils/poppy/root-key";
+import type { SignInFollowUp } from "../../utils/poppy/sign-in";
 
 export type CompanyMetadata = {
   documentUrl: string;
@@ -69,7 +70,7 @@ export const poppyKeys = pgTable("poppy_keys", {
   addedCompanyId: text("added_company_id").notNull()
     .references(() => poppyAddedCompanies.id, { onDelete: "cascade" }),
   companyUserId: text("company_user_id").notNull(),
-  kind: text("kind", { enum: ["delegated"] }).notNull(),
+  kind: text("kind", { enum: ["delegated", "dpop"] }).notNull(),
   sealedPrivateJwk: text("sealed_private_jwk").notNull(),
   publicJwk: jsonb("public_jwk").$type<EcPublicJwk>().notNull(),
   thumbprint: text("thumbprint").notNull(),
@@ -89,6 +90,7 @@ export const poppySessions = pgTable("poppy_sessions", {
   addedCompanyId: text("added_company_id").notNull()
     .references(() => poppyAddedCompanies.id, { onDelete: "cascade" }),
   eveSessionId: text("eve_session_id").notNull(),
+  accountId: text("account_id").references(() => poppyAccounts.id, { onDelete: "cascade" }),
   sid: text("sid").notNull(),
   poppyVersion: text("poppy_version").notNull(),
   poppyExtensions: text("poppy_extensions").notNull().default(""),
@@ -97,7 +99,8 @@ export const poppySessions = pgTable("poppy_sessions", {
   endReason: text("end_reason", { enum: ["session_ended", "version_unsupported", "identity_changed", "extensions_changed"] }),
 }, (t) => [
   uniqueIndex("poppy_sessions_sid_idx").on(t.sid),
-  uniqueIndex("poppy_sessions_live_idx").on(t.userId, t.addedCompanyId, t.eveSessionId)
+  uniqueIndex("poppy_sessions_live_idx")
+    .on(t.userId, t.addedCompanyId, t.eveSessionId, sql`coalesce(${t.accountId}, '')`)
     .where(sql`${t.endedAt} is null`),
 ]);
 
@@ -163,8 +166,59 @@ export const poppyWaits = pgTable("poppy_waits", {
   index("poppy_waits_row_idx").on(t.act, t.rowId),
 ]);
 
+export const poppyAccounts = pgTable("poppy_accounts", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  addedCompanyId: text("added_company_id").notNull()
+    .references(() => poppyAddedCompanies.id, { onDelete: "cascade" }),
+  issuer: text("issuer").notNull(),
+  label: text("label"),
+  status: text("status", { enum: ["signed_in", "signed_out"] }).notNull(),
+  signedOutBy: text("signed_out_by", { enum: ["user", "company"] }),
+  scopes: text("scopes").notNull(),
+  refreshTokenCiphertext: text("refresh_token_ciphertext"),
+  retiredRefreshTokensCiphertext: text("retired_refresh_tokens_ciphertext"),
+  accessTokenCiphertext: text("access_token_ciphertext"),
+  accessTokenType: text("access_token_type", { enum: ["Bearer", "DPoP"] }),
+  accessTokenObtainedAt: timestamp("access_token_obtained_at"),
+  accessTokenExpiresAt: timestamp("access_token_expires_at"),
+  dpopKeyId: text("dpop_key_id").references(() => poppyKeys.id, { onDelete: "set null" }),
+  refreshGeneration: integer("refresh_generation").notNull().default(0),
+  signedInAt: timestamp("signed_in_at").notNull(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (t) => [
+  index("poppy_accounts_company_idx").on(t.userId, t.addedCompanyId),
+]);
+
+export const poppySignIns = pgTable("poppy_sign_ins", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  addedCompanyId: text("added_company_id").notNull()
+    .references(() => poppyAddedCompanies.id, { onDelete: "cascade" }),
+  accountId: text("account_id").references(() => poppyAccounts.id, { onDelete: "cascade" }),
+  issuer: text("issuer").notNull(),
+  scopes: text("scopes").notNull(),
+  label: text("label"),
+  status: text("status", { enum: ["pending", "completed", "denied", "expired"] }).notNull().default("pending"),
+  errorCode: text("error_code"),
+  stateHash: text("state_hash").unique(),
+  pkceVerifierCiphertext: text("pkce_verifier_ciphertext"),
+  dpopKeyId: text("dpop_key_id").references(() => poppyKeys.id, { onDelete: "set null" }),
+  loginSessionId: text("login_session_id"),
+  openedAt: timestamp("opened_at"),
+  exchangeStartedAt: timestamp("exchange_started_at"),
+  followUps: jsonb("follow_ups").$type<SignInFollowUp[]>().notNull().default([]),
+  expiresAt: timestamp("expires_at").notNull(),
+  settledAt: timestamp("settled_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [
+  index("poppy_sign_ins_target_idx").on(t.userId, t.addedCompanyId, t.status),
+]);
+
 export type CompanyRow = typeof poppyCompanies.$inferSelect;
 export type AddedCompanyRow = typeof poppyAddedCompanies.$inferSelect;
 export type SessionRow = typeof poppySessions.$inferSelect;
 export type ConversationRow = typeof poppyConversations.$inferSelect;
 export type WaitRow = typeof poppyWaits.$inferSelect;
+export type AccountRow = typeof poppyAccounts.$inferSelect;
+export type SignInRow = typeof poppySignIns.$inferSelect;

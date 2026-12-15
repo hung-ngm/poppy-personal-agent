@@ -159,7 +159,7 @@ export function failureFor(answer: CompanyAnswer): ConversationFailure {
 function targetFor(call: ConversationCall): SessionTarget {
   if (call.added.companyUserId === null) throw new TypeError("a conversation needs an Added Company");
   return {
-    scope: { userId: call.userId, addedCompanyId: call.added.id, eveSessionId: call.eveSessionId },
+    scope: { userId: call.userId, addedCompanyId: call.added.id, eveSessionId: call.eveSessionId, accountId: null },
     company: call.company,
     companyUserId: call.added.companyUserId,
   };

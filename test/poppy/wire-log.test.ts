@@ -111,7 +111,7 @@ describe("writeWireRow", () => {
       company: "mock.test",
       userId: alice,
       resend: "safe" as const,
-      target: { scope: { userId: alice, addedCompanyId: found.added.id, eveSessionId: "eve_session_1" }, company: found.company, companyUserId: found.added.companyUserId! },
+      target: { scope: { userId: alice, addedCompanyId: found.added.id, eveSessionId: "eve_session_1", accountId: null }, company: found.company, companyUserId: found.added.companyUserId! },
     };
     const endpoint = "https://api.mock.test/poppy/conversations";
     const send = (request: Omit<CompanyRequest, keyof typeof base>) => companyRequest(deps, { ...base, ...request });
