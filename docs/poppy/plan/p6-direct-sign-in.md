@@ -619,7 +619,7 @@ The names are in the README section "Shared engine exports". These are the ones 
 	- On a 401 with no code, or a 403 with `insufficient_scope`, it returns `challenge` to the caller, with `accountId` set to the account whose token was sent, or null.
 	- A signed-out request never carries an access token. A Session that has carried one account's token never carries another's.
 
-- [ ] **Check.** `test/poppy/tokens.test.ts` passes. Rotation stores the new token, and the old one stays when none comes back. Three refreshes carry the same `jkt`. `changed_dpop_key_at_refresh` ends signed out by the Company. Ten concurrent `accessFor` calls with an expired token, on separate pool connections, cause exactly one Mock token request and return the same access token, with `reuseDetection` on and no lineage revoked. `invalid_token` leads to one refresh and one resend. A 5xx at refresh leaves the row untouched.
+- [x] **Check.** `test/poppy/tokens.test.ts` passes. Rotation stores the new token, and the old one stays when none comes back. Three refreshes carry the same `jkt`. `changed_dpop_key_at_refresh` ends signed out by the Company. Ten concurrent `accessFor` calls with an expired token, on separate pool connections, cause exactly one Mock token request and return the same access token, with `reuseDetection` on and no lineage revoked. `invalid_token` leads to one refresh and one resend. A 5xx at refresh leaves the row untouched.
 
 ### Step 9. Challenges in `poppy_api_call` and `poppy_message`
 

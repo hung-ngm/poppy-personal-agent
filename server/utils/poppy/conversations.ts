@@ -153,6 +153,9 @@ export function failureFor(answer: CompanyAnswer): ConversationFailure {
       return new ConversationFailure("company_unreachable");
     case "stopped":
       return new ConversationFailure(answer.code);
+    case "challenge":
+    case "signed_out":
+      return new ConversationFailure("sign_in_required");
   }
 }
 

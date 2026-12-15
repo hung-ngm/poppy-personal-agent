@@ -1,11 +1,14 @@
 import { eq } from "drizzle-orm";
-import { poppyAccounts, poppySignIns } from "../../../server/db/schema/poppy";
+import { poppyAccounts, poppyCompanies, poppySignIns } from "../../../server/db/schema/poppy";
 import type { AccountRow, AddedCompanyRow, SignInRow } from "../../../server/db/schema/poppy";
-import type { PoppyDeps } from "../../../server/utils/poppy/deps";
+import type { PoppyDb, PoppyDeps } from "../../../server/utils/poppy/deps";
 import type { SafeAnswer, SafeFetch, SafeRequest } from "../../../server/utils/poppy/fetch";
-import { openSignIn, startSignIn } from "../../../server/utils/poppy/sign-in";
+import { companyRequest } from "../../../server/utils/poppy/engine";
+import type { CompanyAnswer } from "../../../server/utils/poppy/engine";
+import { finishSignIn, openSignIn, startSignIn } from "../../../server/utils/poppy/sign-in";
 import type { SignInTarget } from "../../../server/utils/poppy/sign-in";
 import type { MockCompany } from "../mock-company";
+import { SHOP_PATH } from "../mock-company/api";
 import type { MockAccount } from "../mock-company/authorization-server";
 import type { MockKnobs } from "../mock-company/knobs";
 import { fakeClock } from "./clock";
@@ -29,12 +32,14 @@ export type SignInKit = {
   approve(url: string, account?: MockAccount, grant?: string[]): Promise<URL>;
   row(signInId: string): Promise<SignInRow>;
   account(accountId: string): Promise<AccountRow>;
+  signIn(options?: { scopes?: string[]; account?: MockAccount; label?: string }): Promise<string>;
+  orders(accountId?: string, eveSessionId?: string): Promise<CompanyAnswer>;
 };
 
-export async function signInKit(knobs: Partial<MockKnobs> = {}): Promise<SignInKit> {
+export async function signInKit(knobs: Partial<MockKnobs> = {}, db?: PoppyDb): Promise<SignInKit> {
   const clock = fakeClock();
   let interceptor: Interceptor | undefined;
-  const made = await companyWithAgent({ knobs: { issuer: true, ...knobs }, clock });
+  const made = await companyWithAgent({ knobs: { issuer: true, ...knobs }, clock, overrides: db === undefined ? {} : { db } });
   const real = mockFetch(made.mock);
   made.deps.fetch = (request) => (interceptor ? interceptor(request, real) : real(request));
   const { deps, mock } = made;
@@ -75,6 +80,34 @@ export async function signInKit(knobs: Partial<MockKnobs> = {}): Promise<SignInK
     async account(accountId) {
       const [row] = await deps.db.select().from(poppyAccounts).where(eq(poppyAccounts.id, accountId));
       return row!;
+    },
+    async signIn(options = {}) {
+      const id = await kit.open(options.scopes);
+      const location = await kit.approve(await kit.start(id, { label: options.label ?? null }), options.account);
+      const answer = await finishSignIn(deps, { userId: alice, loginSessionId: LOGIN_SESSION, query: Object.fromEntries(location.searchParams) });
+      if (answer.kind !== "page") throw new Error(`the callback answered ${answer.message}`);
+      const row = await kit.row(id);
+      if (row.status !== "completed" || row.accountId === null) throw new Error(`the sign-in ended ${row.status} ${row.errorCode}`);
+      return row.accountId;
+    },
+    async orders(accountId, eveSessionId = "eve_1") {
+      const [company] = await deps.db.select().from(poppyCompanies).where(eq(poppyCompanies.id, added.companyId!));
+      const shop = `${mock.hosts.scheme}//${mock.hosts.api}${SHOP_PATH}`;
+      return companyRequest(deps, {
+        step: "api_call",
+        method: "GET",
+        url: { base: shop, path: "/orders" },
+        resend: "never",
+        company: "mock.test",
+        userId: alice,
+        target: {
+          scope: { userId: alice, addedCompanyId: added.id, eveSessionId, accountId: null },
+          company: company!,
+          companyUserId: added.companyUserId!,
+          apiOperation: { serverUrl: shop, pathTemplate: "/orders" },
+        },
+        ...(accountId === undefined ? {} : { auth: { kind: "account" as const, accountId } }),
+      });
     },
   };
   return kit;

@@ -406,6 +406,13 @@ export async function callApi(deps: PoppyDeps, scope: PoppyCallScope, input: Pop
     }
     if (answer.type === "refused" && answer.reason === "not_allowed") return apiError("company_not_allowed", `This deployment does not allow ${domain}.`);
     if (answer.type === "redirect") return apiError("company_redirect", "The Company answered with a redirect, which is never followed.");
+    if (answer.type === "signed_out") return apiError("sign_in_required", `This operation needs the user's account at ${domain}.`);
+    if (answer.type === "challenge") {
+      const scopes = cleanScopes(answer.scopes ?? []);
+      return answer.scopes === null
+        ? apiError("sign_in_required", `This operation needs the user's account at ${domain}. Scopes ${scopes}.`)
+        : apiError("insufficient_scope", `This operation needs more access to the user's account at ${domain}. Scopes ${scopes}.`);
+    }
 
     const outcome = outcomeOf(deps, answer);
     const decision = decideAfterSend(operation.method, outcome, attempt, delaySoFarMs);
