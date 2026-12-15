@@ -257,3 +257,22 @@ export async function poppyDiscover(deps: PoppyDeps, input: { userId: string; co
     conversations: Boolean(company.metadata?.conversationEndpoint),
   };
 }
+
+export function timedDeps(deps: PoppyDeps): { deps: PoppyDeps; companyMs(): number } {
+  let total = 0;
+  return {
+    deps: {
+      ...deps,
+      fetch: async (request) => {
+        const started = Date.now();
+        try {
+          return await deps.fetch(request);
+        }
+        finally {
+          total += Date.now() - started;
+        }
+      },
+    },
+    companyMs: () => total,
+  };
+}
