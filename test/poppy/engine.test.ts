@@ -317,6 +317,16 @@ describe("companyRequest with a Session target", () => {
     expect(protocolRequests()).toEqual([]);
   });
 
+  it.each([
+    ["another path on the endpoint's host", "https://api.mock.test/other"],
+    ["a path that only shares the endpoint's prefix", `${ENDPOINT}X`],
+  ])("refuses %s before sending", async (_case, base) => {
+    const { start, protocolRequests } = await sessionEngine();
+    expect(await start({ step: "conversation_events", method: "GET", url: { base }, body: undefined }))
+      .toEqual({ type: "refused", reason: "not_session_destination" });
+    expect(protocolRequests()).toEqual([]);
+  });
+
   it("starts one new Session after session_ended once and succeeds", async () => {
     const { start, protocolRequests, mock } = await sessionEngine({ sessionEnded: "once" });
     expect(await start()).toMatchObject({ type: "answered", status: 201 });
