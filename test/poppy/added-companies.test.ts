@@ -15,7 +15,7 @@ async function setup() {
   return { deps, alice: await insertUser(deps.db, "alice"), bob: await insertUser(deps.db, "bob") };
 }
 
-describe("setAddedCompany", () => {
+describe("markAdded", () => {
   it("gives two app users two Company User IDs at one Company", async () => {
     const { deps, alice, bob } = await setup();
     const forAlice = await markAdded(deps, alice, "mock.test");
