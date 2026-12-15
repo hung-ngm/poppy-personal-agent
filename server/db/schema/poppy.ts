@@ -3,6 +3,7 @@ import {
   bigint, boolean, check, index, integer, jsonb, pgTable, smallint, text, timestamp, uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { user } from "./auth";
+import { OPERATION_STATES } from "../../../shared/types/poppy";
 import type { EcPublicJwk } from "../../utils/poppy/root-key";
 import type { SignInFollowUp } from "../../utils/poppy/sign-in";
 
@@ -215,6 +216,54 @@ export const poppySignIns = pgTable("poppy_sign_ins", {
   index("poppy_sign_ins_target_idx").on(t.userId, t.addedCompanyId, t.status),
 ]);
 
+export const poppyOperations = pgTable("poppy_operations", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  addedCompanyId: text("added_company_id").notNull()
+    .references(() => poppyAddedCompanies.id, { onDelete: "cascade" }),
+  accountId: text("account_id"),
+  sessionId: text("session_id"),
+  supersedesId: text("supersedes_id"),
+  operationId: text("operation_id").notNull(),
+  revision: text("revision").notNull(),
+  state: text("state", { enum: OPERATION_STATES }).notNull().default("awaiting_approval"),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  termsSealed: text("terms_sealed").notNull(),
+  summarySealed: text("summary_sealed"),
+  requestMethod: text("request_method").notNull(),
+  requestUrlSealed: text("request_url_sealed").notNull(),
+  requestHeadersSealed: text("request_headers_sealed").notNull(),
+  requestBodySealed: text("request_body_sealed"),
+  requestDigest: text("request_digest").notNull(),
+  approver: text("approver", { enum: ["user"] }),
+  approvedAt: timestamp("approved_at", { withTimezone: true }),
+  inputType: text("input_type"),
+  reference: text("reference"),
+  idempotencyKey: text("idempotency_key"),
+  attempts: integer("attempts").notNull().default(0),
+  lastAttemptAt: timestamp("last_attempt_at", { withTimezone: true }),
+  leaseUntil: timestamp("lease_until", { withTimezone: true }),
+  lastEvent: text("last_event"),
+  unknownReason: text("unknown_reason"),
+  outcomeStatus: integer("outcome_status"),
+  outcomeBodySealed: text("outcome_body_sealed"),
+  settledAt: timestamp("settled_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
+}, (t) => [
+  uniqueIndex("poppy_operations_reference_idx").on(t.reference),
+  uniqueIndex("poppy_operations_live_idx")
+    .on(t.userId, t.addedCompanyId, t.operationId)
+    .where(sql`state in ('awaiting_approval', 'approved', 'unknown')`),
+  index("poppy_operations_user_updated_idx").on(t.userId, t.updatedAt),
+  index("poppy_operations_digest_idx").on(t.userId, t.addedCompanyId, t.requestDigest),
+  check("poppy_operations_state_check",
+    sql`state in ('awaiting_approval', 'approved', 'performed', 'declined', 'expired', 'unknown')`),
+  check("poppy_operations_approval_check",
+    sql`state not in ('approved', 'performed', 'unknown') or (approver is not null and approved_at is not null and reference is not null)`),
+  check("poppy_operations_input_type_check", sql`input_type is null or approver = 'user'`),
+]);
+
 export type CompanyRow = typeof poppyCompanies.$inferSelect;
 export type AddedCompanyRow = typeof poppyAddedCompanies.$inferSelect;
 export type SessionRow = typeof poppySessions.$inferSelect;
@@ -222,3 +271,4 @@ export type ConversationRow = typeof poppyConversations.$inferSelect;
 export type WaitRow = typeof poppyWaits.$inferSelect;
 export type AccountRow = typeof poppyAccounts.$inferSelect;
 export type SignInRow = typeof poppySignIns.$inferSelect;
+export type OperationRowRecord = typeof poppyOperations.$inferSelect;

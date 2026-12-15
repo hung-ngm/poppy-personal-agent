@@ -29,6 +29,20 @@
       "when": 1797344825535,
       "tag": "0003_simple_fat_cobra",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797350093602,
+      "tag": "0004_poppy_operations",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797350101562,
+      "tag": "0005_poppy_operations_guards",
+      "breakpoints": true
     }
   ]
 }
