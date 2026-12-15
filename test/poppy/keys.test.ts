@@ -4,7 +4,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { poppyKeys } from "../../server/db/schema/poppy";
 import type { PoppyDeps } from "../../server/utils/poppy/deps";
 import { openSecret } from "../../server/utils/poppy/kek";
-import { DELEGATION_LIFETIME_S, delegatedKeyFor, jwkThumbprint, needsRotation } from "../../server/utils/poppy/keys";
+import { DELEGATION_LIFETIME_S, delegatedKeyFor, jwkThumbprint, needsRotation, SIGNING_MARGIN_S } from "../../server/utils/poppy/keys";
+import { signSessionJwt } from "../../server/utils/poppy/session-jwt";
 import { createMockCompany, expectNoViolations } from "./mock-company";
 import type { MockCompany } from "./mock-company";
 import { fakeClock } from "./helpers/clock";
@@ -107,6 +108,23 @@ describe("delegatedKeyFor", () => {
     const [one, two] = await Promise.all([delegatedKeyFor(deps, added), delegatedKeyFor(deps, added)]);
     expect(one.id).toBe(two.id);
     expect(await rows(deps)).toHaveLength(1);
+  });
+
+  it("leaves no Session JWT to sign inside SIGNING_MARGIN_S of the delegation's exp", async () => {
+    const { deps, alice } = await setup();
+    const added = await markAdded(deps, alice, "mock.test");
+    const key = await delegatedKeyFor(deps, added);
+    const claims = {
+      iss: deps.config.clientId,
+      aud: "https://mock.test",
+      sid: "sid_0123456789abcdefghij",
+      sub: added.companyUserId!,
+      htm: "GET" as const,
+      htu: "https://api.mock.test/poppy/conversations",
+      jti: "jti_0123456789abcdefghij",
+    };
+    expect(() => signSessionJwt(key, { ...claims, iat: key.exp - SIGNING_MARGIN_S - 1 })).not.toThrow();
+    expect(() => signSessionJwt(key, { ...claims, iat: key.exp - SIGNING_MARGIN_S })).toThrow(RangeError);
   });
 
   it("refuses a row with no Company User ID", async () => {
