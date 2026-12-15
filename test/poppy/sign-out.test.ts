@@ -139,6 +139,22 @@ describe("signOutAccount", () => {
     expect(revokes(kit.mock).map((request) => request.status)).toEqual([503, 200]);
   });
 
+  it("revokes the refresh token a step-up replaced, without waiting for it", async () => {
+    const kit = await setup();
+    const accountId = await kit.signIn();
+    const replaced = refreshTokenOf(await kit.account(accountId));
+    const stepUp = await kit.open(["orders:write"], { kind: "account", accountId });
+    const location = await kit.approve(await kit.start(stepUp));
+    await finishSignIn(kit.deps, { userId: kit.alice, loginSessionId: LOGIN_SESSION, query: Object.fromEntries(location.searchParams) });
+    await settleBackground();
+    const after = await kit.account(accountId);
+    expect(after.scopes).toBe("orders:read orders:write");
+    expect(refreshTokenOf(after)).not.toBe(replaced);
+    expect(kit.mock.auth.isRevoked(replaced)).toBe(true);
+    expect(after.retiredRefreshTokensCiphertext).toBeNull();
+    expect(form(revokes(kit.mock)[0]!).get("token_type_hint")).toBe("refresh_token");
+  });
+
   it("answers null for an account the app user does not own and changes nothing", async () => {
     const kit = await setup();
     const accountId = await kit.signIn();

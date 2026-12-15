@@ -770,14 +770,14 @@ The tests pin only the edges. An expired token returns true. A token obtained no
 
 Every file below is new, so each test fails before the step because its module does not exist. Each test also ends with P3's `expectNoViolations(mock)`, or `expectViolations(mock, ids)` when it turns on a break.
 
-- [ ] `test/poppy/sign-in.test.ts` covers the refusals, reuse and expiry of sign-in attempts, PAR and plain URLs, `prompt=consent`, S256, the exact `redirect_uri`, a new `state` on each press, ownership 404s, `sign_in_refused` within an hour of `unauthorized_client`, and the `missing_prompt_consent` and `redirect_uri_mismatch` breaks.
-- [ ] `test/poppy/callback.test.ts` covers every stopping check, every row of the outcome table, scope subset, absent scope, zero scope with revocation, lazy expiry, `exchange_interrupted`, and the `wrong_iss` and `replayed_code` breaks.
-- [ ] `test/poppy/oauth.test.ts` covers assertion claims, 1,000 unique `jti` values, `aud` equal to the issuer, no resend after a timeout, one resend after `use_dpop_nonce` and after a 429, revocation outcomes, no OAuth field in any Wire log row, and the `replayed_assertion_jti` break.
-- [ ] `test/poppy/dpop.test.ts` covers proof claims, `htu` without query, `ath`, nonce memory, one key per Added Company, and no proofs without `ES256`.
-- [ ] `test/poppy/tokens.test.ts` covers rotation, the same `jkt` on every refresh, `invalid_grant` to signed out, `invalid_token` to one refresh and one resend, the 5xx case, the issuer change, ten concurrent refreshes making one token request, the Bearer and DPoP schemes, Session JWT `ath`, separate Sessions for two accounts, and the `changed_dpop_key_at_refresh` break.
-- [ ] `test/poppy/challenges.test.ts` covers the account choice table, header parsing, one resend for `poppy_api_call`, `scope_not_granted` on a second challenge, one message post for `poppy_message`, and `signed_out` with no new sign-in attempt.
-- [ ] `test/poppy/sign-out.test.ts` covers revocation shape, Company User ID kept, the signed-out next request, unconfirmed revocation and retry, step-up revoking the replaced token, forget with the Company down, and the Better Auth delete hook.
-- [ ] `test/poppy/secret-sweep.test.ts` runs a full sign-in, three refreshes, a step-up, and a sign out against the Mock. The Mock's tokens and codes carry the prefixes `mock_at_`, `mock_rt_`, and `mock_code_`. No tool result, internal answer, Wire log row, or captured console line contains one of them, a string starting with `eyJ`, or a Company URL with a query string.
+- [x] `test/poppy/sign-in.test.ts` covers the refusals, reuse and expiry of sign-in attempts, PAR and plain URLs, `prompt=consent`, S256, the exact `redirect_uri`, a new `state` on each press, ownership 404s, `sign_in_refused` within an hour of `unauthorized_client`, and the `missing_prompt_consent` and `redirect_uri_mismatch` breaks.
+- [x] `test/poppy/callback.test.ts` covers every stopping check, every row of the outcome table, scope subset, absent scope, zero scope with revocation, lazy expiry, `exchange_interrupted`, and the `wrong_iss` and `replayed_code` breaks.
+- [x] `test/poppy/oauth.test.ts` covers assertion claims, 1,000 unique `jti` values, `aud` equal to the issuer, no resend after a timeout, one resend after `use_dpop_nonce` and after a 429, revocation outcomes, no OAuth field in any Wire log row, and the `replayed_assertion_jti` break.
+- [x] `test/poppy/dpop.test.ts` covers proof claims, `htu` without query, `ath`, nonce memory, one key per Added Company, and no proofs without `ES256`.
+- [x] `test/poppy/tokens.test.ts` covers rotation, the same `jkt` on every refresh, `invalid_grant` to signed out, `invalid_token` to one refresh and one resend, the 5xx case, the issuer change, ten concurrent refreshes making one token request, the Bearer and DPoP schemes, Session JWT `ath`, separate Sessions for two accounts, and the `changed_dpop_key_at_refresh` break.
+- [x] `test/poppy/challenges.test.ts` covers the account choice table, header parsing, one resend for `poppy_api_call`, `scope_not_granted` on a second challenge, one message post for `poppy_message`, and `signed_out` with no new sign-in attempt.
+- [x] `test/poppy/sign-out.test.ts` covers revocation shape, Company User ID kept, the signed-out next request, unconfirmed revocation and retry, step-up revoking the replaced token, forget with the Company down, and the Better Auth delete hook.
+- [x] `test/poppy/secret-sweep.test.ts` runs a full sign-in, three refreshes, a step-up, and a sign out against the Mock. The Mock's tokens and codes carry the prefixes `mock_at_`, `mock_rt_`, and `mock_code_`. No tool result, internal answer, Wire log row, or captured console line contains one of them, a string starting with `eyJ`, or a Company URL with a query string.
 
 ### Live
 
@@ -792,9 +792,9 @@ Every file below is new, so each test fails before the step because its module d
 
 Each budget is a guess until the first run, which becomes the baseline.
 
-- [ ] **`sign_in_callback_ms`.** The probe is `pnpm test test/poppy/sign-in.perf.test.ts`, which runs 50 sign-ins against the in-process Mock and times the callback from request start to the 303. It fails when p95 exceeds 800 ms.
-- [ ] **`refresh_contention_p95_ms`.** The same file runs 20 concurrent `accessFor` calls on one account with an expired token, with `tokenDelayMs: 200` on the Mock. It fails when the Mock counts more than one token request, or when p95 exceeds 700 ms.
-- [ ] **`token_requests_per_account_hour`.** The same file sends one request a minute for 60 minutes on a fake clock, with `accessTokenTtlSeconds: 3600`. It fails when the Mock counts more than 2 refreshes. This number follows from the owner's `refreshDue`.
+- [x] **`sign_in_callback_ms`.** The probe is `pnpm test test/poppy/sign-in.perf.test.ts`, which runs 50 sign-ins against the in-process Mock and times the callback from request start to the 303. It fails when p95 exceeds 800 ms.
+- [x] **`refresh_contention_p95_ms`.** The same file runs 20 concurrent `accessFor` calls on one account with an expired token, with `tokenDelayMs: 200` on the Mock. It fails when the Mock counts more than one token request, or when p95 exceeds 700 ms.
+- [x] **`token_requests_per_account_hour`.** The same file sends one request a minute for 60 minutes on a fake clock, with `accessTokenTtlSeconds: 3600`. It fails when the Mock counts more than 2 refreshes. This number follows from the owner's `refreshDue`.
 
 ### Production
 

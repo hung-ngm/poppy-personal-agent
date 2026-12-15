@@ -168,6 +168,22 @@ describe("the OAuth calls", () => {
     expect(decodeJwt(tokenRequests[1]!.headers.dpop!).nonce).toMatch(/^nonce_/);
   });
 
+  it("resends once with the nonce after use_dpop_nonce at PAR and at the token endpoint", async () => {
+    const s = await setup({ dpop: "nonce" });
+    const { code, verifier, keyId } = await approvedCode(s);
+    expect((await exchangeCode(s.deps, s.target, { code, codeVerifier: verifier, dpopKeyId: keyId })).ok).toBe(true);
+    const nonces = (path: string) => mock.requests.filter((request) => request.path === path).map((request) => ({
+      status: request.status,
+      nonce: decodeJwt(request.headers.dpop!).nonce,
+    }));
+    const [refused, pushed] = nonces("/oauth/par");
+    expect(nonces("/oauth/par")).toHaveLength(2);
+    expect([refused!.status, pushed!.status]).toEqual([400, 201]);
+    expect(pushed!.nonce).toMatch(/^nonce_/);
+    expect(refused!.nonce).not.toBe(pushed!.nonce);
+    expect(nonces("/oauth/token")).toEqual([{ status: 200, nonce: expect.stringMatching(/^nonce_/) }]);
+  });
+
   it("never resends an exchange after a timeout", async () => {
     const s = await setup();
     const { code, verifier, keyId } = await approvedCode(s);
