@@ -1,6 +1,7 @@
 import { defineTool } from "eve/tools";
 import { z } from "zod";
-import type { PoppyAccountSummary, PoppySignInErrorCode, PoppySignInState, PoppyToolResult } from "../../shared/types/poppy.js";
+import type { PoppyAccountSummary, PoppySignInState, PoppyToolResult } from "../../shared/types/poppy.js";
+import { signInError, signInOutcome } from "../../shared/utils/poppy-sign-in.js";
 import { notLinkedResult, poppyCallScope, readPoppySignIn, requestPoppySignIn } from "../lib/poppy-internal.js";
 import { awaitUser } from "../lib/poppy-wait.js";
 
@@ -12,28 +13,10 @@ const POPPY_SIGN_IN_DESCRIPTION = "Ask the user to sign in to an Added Company o
   + "Never ask the user for a password, a one-time code, or a token: the user types those only on the Company's page. "
   + "For an account that is signed out, call this tool only after the user asked to sign in again.";
 
-const DECLINED = new Set(["access_denied", "cancelled", "no_scope_granted"]);
-const REFUSED = new Set(["invalid_client", "unauthorized_client"]);
-
-const MESSAGES: Record<Exclude<PoppySignInErrorCode, "signed_out" | "account_choice_needed" | "scope_not_granted" | "scope_unknown" | "sign_in_unsupported">, (domain: string) => string> = {
-  sign_in_declined: (domain) => `The user declined to sign in to ${domain}. Do not ask again unless the user asks.`,
-  sign_in_refused: (domain) => `${domain} refused sign-in from this Personal Agent. Continue signed out.`,
-  sign_in_failed: (domain) => `Sign-in to ${domain} did not finish. The user can try again later.`,
-  sign_in_expired: (domain) => `The sign-in link for ${domain} expired before the user used it.`,
-  company_unavailable: (domain) => `${domain} could not be reached. Try again later.`,
-};
-
 function settledResult(company: string, state: PoppySignInState): PoppyToolResult<PoppyAccountSummary> | undefined {
   if (state.status === "completed" && state.account) return { status: "ok", company, data: state.account, companyText: [] };
-  if (state.status === "pending") return undefined;
-  const code = state.status === "expired"
-    ? "sign_in_expired"
-    : DECLINED.has(state.errorCode ?? "")
-      ? "sign_in_declined"
-      : REFUSED.has(state.errorCode ?? "")
-        ? "sign_in_refused"
-        : state.errorCode === "exchange_failed" ? "company_unavailable" : "sign_in_failed";
-  return { status: "error", code, message: MESSAGES[code](company) };
+  const code = signInOutcome(state);
+  return code === null ? undefined : signInError(code, company);
 }
 
 export default defineTool({

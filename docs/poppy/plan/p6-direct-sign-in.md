@@ -520,7 +520,7 @@ The names are in the README section "Shared engine exports". These are the ones 
 
 	The description says the tool asks the User to sign in on the Company's own page, and that the model must never ask the User for a password, a code, or a token. It also says to call the tool for an account that was signed out only after the User asked.
 
-- [ ] **Check.** `test/poppy/sign-in.test.ts` passes. `openSignIn` reuses and expires as described. A start with PAR yields a URL with only `client_id` and `request_uri`, and the Mock saw `prompt=consent`, S256, the exact `redirect_uri`, and a proof. A start without PAR yields every parameter. A second start replaces `state_hash`. The page routes answer 404 to another app user and to a missing login session. The `missing_prompt_consent` and `redirect_uri_mismatch` breaks behave as the table in step 2 says.
+- [x] **Check.** `test/poppy/sign-in.test.ts` passes. `openSignIn` reuses and expires as described. A start with PAR yields a URL with only `client_id` and `request_uri`, and the Mock saw `prompt=consent`, S256, the exact `redirect_uri`, and a proof. A start without PAR yields every parameter. A second start replaces `state_hash`. The page routes answer 404 to another app user and to a missing login session. The `missing_prompt_consent` and `redirect_uri_mismatch` breaks behave as the table in step 2 says.
 
 ### Step 7. The callback
 
@@ -576,7 +576,7 @@ The names are in the README section "Shared engine exports". These are the ones 
 
 	The last two rows are lazy. Every read of a sign-in attempt applies them with a compare-and-swap. A crash between sending the code and the commit therefore ends as `exchange_interrupted` on the next read. The code cannot be sent again, and tokens the Company issued in that window are lost (04-pda.md:199, 218).
 
-- [ ] **Check.** `test/poppy/callback.test.ts` passes. There is one test per row of the table and per stopping check. Wrong `iss`, another login session, and no login session each send zero token requests. The `wrong_iss` and `replayed_code` breaks behave as step 2 says. `access_denied` wakes the parked call exactly once.
+- [x] **Check.** `test/poppy/callback.test.ts` passes. There is one test per row of the table and per stopping check. Wrong `iss`, another login session, and no login session each send zero token requests. The `wrong_iss` and `replayed_code` breaks behave as step 2 says. `access_denied` wakes the parked call exactly once.
 
 ### Step 8. Tokens on requests and refresh
 

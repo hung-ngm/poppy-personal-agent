@@ -1,19 +1,22 @@
 import { createHash, randomBytes } from "node:crypto";
 import { and, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
-import { poppyAccounts, poppyAddedCompanies, poppyCompanies, poppySignIns } from "../../db/schema/poppy";
+import { poppyAccounts, poppyAddedCompanies, poppyCompanies, poppyKeys, poppySignIns } from "../../db/schema/poppy";
 import type { AccountRow, AddedCompanyRow, CompanyRow, SignInRow } from "../../db/schema/poppy";
 import type {
   PoppyAccountSummary, PoppyCallScope, PoppyInternalAnswer, PoppySignInErrorCode, PoppySignInPage, PoppySignInStartAnswer,
   PoppySignInState, PoppyWakePrompt,
 } from "../../../shared/types/poppy";
-import { accountSummary, scopeList, scopeText } from "./accounts";
+import {
+  accountContext, accountSummary, inBackground, readRetired, revokeRetired, scopeList, scopeText, sealRetired,
+} from "./accounts";
 import { displayName, findAddedCompany } from "./added-companies";
 import type { PoppyDeps } from "./deps";
 import { createDpopKey, dpopThumbprint } from "./dpop";
 import { newLocalId } from "./ids";
-import { sealSecret } from "./kek";
-import { authorizationFields, pushAuthorizationRequest } from "./oauth";
-import type { OAuthTarget } from "./oauth";
+import { openSecret, sealSecret } from "./kek";
+import { authorizationFields, exchangeCode, pushAuthorizationRequest, revokeRefreshToken } from "./oauth";
+import type { OAuthTarget, TokenResponse } from "./oauth";
+import { signInError } from "../../../shared/utils/poppy-sign-in";
 import { actPageUrl, wake } from "./waits";
 
 export type SignInFollowUp = { key: string; tool: "poppy_api_call" | "poppy_message"; sentAt: string | null };
@@ -424,34 +427,6 @@ export async function pendingSignIns(deps: PoppyDeps, userId: string): Promise<A
   return live;
 }
 
-const SIGN_IN_MESSAGES: Record<PoppySignInErrorCode, (domain: string) => string> = {
-  sign_in_unsupported: (domain) => `${domain} does not offer sign-in to Personal Agents.`,
-  sign_in_refused: (domain) => `${domain} refused sign-in from this Personal Agent. Continue signed out.`,
-  sign_in_declined: (domain) => `The user declined to sign in to ${domain}. Do not ask again unless the user asks.`,
-  sign_in_failed: (domain) => `Sign-in to ${domain} did not finish. The user can try again later.`,
-  sign_in_expired: (domain) => `The sign-in link for ${domain} expired before the user used it.`,
-  signed_out: (domain) => `The user's ${domain} account is signed out. Sign in again only if the user asks.`,
-  account_choice_needed: (domain) => `The user has several ${domain} accounts. Ask which one to use, then pass its id as account.`,
-  scope_not_granted: (domain) => `${domain} did not grant the access this request needs.`,
-  scope_unknown: (domain) => `${domain} does not offer that access.`,
-  company_unavailable: (domain) => `${domain} could not be reached. Try again later.`,
-};
-
-export function signInError(code: PoppySignInErrorCode, domain: string): { status: "error"; code: PoppySignInErrorCode; message: string } {
-  return { status: "error", code, message: SIGN_IN_MESSAGES[code](domain) };
-}
-
-export function signInOutcome(state: PoppySignInState): PoppySignInErrorCode | null {
-  if (state.status === "completed") return null;
-  if (state.status === "expired") return "sign_in_expired";
-  if (state.status === "pending") return null;
-  const code = state.errorCode ?? "";
-  if (["access_denied", "cancelled", "no_scope_granted"].includes(code)) return "sign_in_declined";
-  if ((REFUSAL_CODES as readonly string[]).includes(code)) return "sign_in_refused";
-  if (code === "exchange_failed") return "company_unavailable";
-  return "sign_in_failed";
-}
-
 export async function requestSignIn(
   deps: PoppyDeps,
   scope: PoppyCallScope,
@@ -495,4 +470,160 @@ export async function requestSignIn(
   });
   if ("error" in opened) return signInError(opened.error, input.company);
   return { status: "park", act: "sign_in", signInId: opened.signInId, url: opened.url };
+}
+
+export type FinishAnswer =
+  | { kind: "page"; signInId: string }
+  | { kind: "plain"; message: "sign_in_to_app" | "not_valid" | "other_browser" };
+
+const STORED_ERROR = /^[a-z_]{1,64}$/;
+const storedError = (code: string) => (STORED_ERROR.test(code) ? code : "unknown_error");
+
+function exchangeError(error: string): string {
+  if (error === "unreachable") return "exchange_failed";
+  return storedError(error);
+}
+
+async function settleAfterCode(deps: PoppyDeps, id: string, errorCode: string): Promise<void> {
+  if (await settleSignIn(deps, id, { status: "denied", errorCode }, { codeSpent: true })) await wake(deps, "sign_in", id);
+}
+
+export async function finishSignIn(deps: PoppyDeps, input: {
+  userId: string | null;
+  loginSessionId: string | null;
+  query: Record<string, string>;
+}): Promise<FinishAnswer> {
+  if (input.userId === null || input.loginSessionId === null) return { kind: "plain", message: "sign_in_to_app" };
+  const state = input.query.state;
+  if (!state) return { kind: "plain", message: "not_valid" };
+  const [found] = await deps.db.select({ id: poppySignIns.id }).from(poppySignIns).where(eq(poppySignIns.stateHash, hashState(state))).limit(1);
+  if (!found) return { kind: "plain", message: "not_valid" };
+  const [bound] = await deps.db.select().from(poppySignIns).where(eq(poppySignIns.id, found.id)).limit(1);
+  if (!bound || bound.userId !== input.userId || bound.loginSessionId !== input.loginSessionId) {
+    return { kind: "plain", message: "other_browser" };
+  }
+  const owned = await ownedSignIn(deps, input.userId, bound.id);
+  if (!owned) return { kind: "plain", message: "not_valid" };
+  const { signIn, added, company } = owned;
+  const page = { kind: "page", signInId: signIn.id } as const;
+  if (signIn.status !== "pending" || signIn.exchangeStartedAt !== null) return page;
+
+  const settleBeforeCode = async (errorCode: string) => {
+    if (await settleSignIn(deps, signIn.id, { status: "denied", errorCode })) await wake(deps, "sign_in", signIn.id);
+    return page;
+  };
+  if (input.query.iss !== signIn.issuer) return settleBeforeCode("iss_mismatch");
+  if (input.query.error !== undefined) return settleBeforeCode(storedError(input.query.error));
+  const code = input.query.code;
+  if (!code) return settleBeforeCode("invalid_request");
+  const meta = readSignInMetadata(company);
+  if ("refused" in meta || meta.issuer !== signIn.issuer || signIn.pkceVerifierCiphertext === null) {
+    return settleBeforeCode("sign_in_unsupported");
+  }
+
+  const spent = await deps.db
+    .update(poppySignIns)
+    .set({ exchangeStartedAt: new Date(deps.now()) })
+    .where(and(eq(poppySignIns.id, signIn.id), eq(poppySignIns.status, "pending"), isNull(poppySignIns.exchangeStartedAt)))
+    .returning({ id: poppySignIns.id });
+  if (spent.length === 0) return page;
+
+  const target = oauthTarget(meta, added);
+  const exchanged = await exchangeCode(deps, target, {
+    code,
+    codeVerifier: openSecret(signIn.pkceVerifierCiphertext, pkceContext(signIn.id)),
+    dpopKeyId: signIn.dpopKeyId,
+  });
+  if (!exchanged.ok) {
+    await settleAfterCode(deps, signIn.id, exchangeError(exchanged.error));
+    return page;
+  }
+
+  const tokens = exchanged.value;
+  const requested = scopeList(signIn.scopes);
+  const granted = tokens.scope === null ? requested : requested.filter((scope) => tokens.scope!.includes(scope));
+  if (granted.length === 0) {
+    if (tokens.refreshToken !== null) await revokeRefreshToken(deps, target, tokens.refreshToken);
+    await settleAfterCode(deps, signIn.id, "no_scope_granted");
+    return page;
+  }
+
+  const stored = await storeSignedIn(deps, signIn, tokens, granted);
+  if (!stored) {
+    if (tokens.refreshToken !== null) await revokeRefreshToken(deps, target, tokens.refreshToken);
+    return page;
+  }
+  inBackground(revokeRetired(deps, stored.accountId));
+  if (stored.oldDpopKeyId !== null && stored.oldDpopKeyId !== signIn.dpopKeyId) {
+    await deps.db.delete(poppyKeys).where(eq(poppyKeys.id, stored.oldDpopKeyId));
+  }
+  console.info(`poppy.sign_in.completed ${signIn.id} ${stored.accountId}`);
+  await wake(deps, "sign_in", signIn.id).catch(() => undefined);
+  return page;
+}
+
+async function storeSignedIn(
+  deps: PoppyDeps,
+  signIn: SignInRow,
+  tokens: TokenResponse,
+  granted: string[],
+): Promise<{ accountId: string; oldDpopKeyId: string | null } | null> {
+  const now = new Date(deps.now());
+  const accountId = signIn.accountId ?? newLocalId("pau");
+  const sealed = {
+    refreshTokenCiphertext: tokens.refreshToken === null ? null : sealSecret(tokens.refreshToken, accountContext("refresh_token_ciphertext", accountId)),
+    accessTokenCiphertext: sealSecret(tokens.accessToken, accountContext("access_token_ciphertext", accountId)),
+    accessTokenType: tokens.tokenType,
+    accessTokenObtainedAt: now,
+    accessTokenExpiresAt: tokens.expiresIn === null ? null : new Date(now.getTime() + tokens.expiresIn * 1000),
+    dpopKeyId: signIn.dpopKeyId,
+    scopes: scopeText(granted),
+    status: "signed_in" as const,
+    signedOutBy: null,
+    signedInAt: now,
+    updatedAt: now,
+  };
+  return deps.db.transaction(async (tx) => {
+    let oldDpopKeyId: string | null = null;
+    if (signIn.accountId === null) {
+      await tx.insert(poppyAccounts).values({
+        id: accountId,
+        userId: signIn.userId,
+        addedCompanyId: signIn.addedCompanyId,
+        issuer: signIn.issuer,
+        label: signIn.label,
+        ...sealed,
+      });
+    }
+    else {
+      const [locked] = await tx.select().from(poppyAccounts).where(eq(poppyAccounts.id, accountId)).for("update");
+      if (!locked) {
+        tx.rollback();
+        return null;
+      }
+      oldDpopKeyId = locked.dpopKeyId;
+      const old = locked.refreshTokenCiphertext === null
+        ? []
+        : [openSecret(locked.refreshTokenCiphertext, accountContext("refresh_token_ciphertext", accountId))];
+      await tx.update(poppyAccounts)
+        .set({
+          ...sealed,
+          retiredRefreshTokensCiphertext: sealRetired(accountId, [...readRetired(locked), ...old]),
+          refreshGeneration: locked.refreshGeneration + 1,
+        })
+        .where(eq(poppyAccounts.id, accountId));
+    }
+    const completed = await tx.update(poppySignIns)
+      .set({ status: "completed", accountId, errorCode: null, settledAt: now })
+      .where(and(eq(poppySignIns.id, signIn.id), eq(poppySignIns.status, "pending")))
+      .returning({ id: poppySignIns.id });
+    if (completed.length === 0) {
+      tx.rollback();
+      return null;
+    }
+    return { accountId, oldDpopKeyId };
+  }).catch((error: unknown) => {
+    if (error instanceof Error && error.name === "TransactionRollbackError") return null;
+    throw error;
+  });
 }
