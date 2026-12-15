@@ -18,7 +18,7 @@ Give the deployment its permanent Poppy identity, served only on the identity or
 
 ## Depends on
 
-- [ ] Nothing in this plan. Commit straight to `main`. Poppy stays off in production until the Operator checkpoint below.
+- [x] Nothing in this plan. P2 landed as commits straight to `main`, before the plan moved to pull requests on 2026-12-15. Poppy stayed off in production until the Operator checkpoint below.
 
 P2 has an Operator checkpoint. The Operator confirms the exact `client_id` URL before the four variables are set in production, because the URL is permanent once a Company has seen it (README, "How work lands" and "Public routes"). Until then every P2 commit lands with Poppy off.
 

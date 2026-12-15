@@ -22,9 +22,9 @@ Find out with throwaway code whether an Eve tool call can park on an Eve interac
 
 ## Files
 
-P1 has one branch and one commit on `main`. The prototype branch is never merged. It is the one exception to the plan's rule of commits straight to `main` (README, "How work lands"). The result commit is documentation only.
+P1 has two branches. The prototype branch is never merged. It is the one exception to the plan's rule that every branch lands as a pull request (README, "How work lands"). The result lands as a pull request with documentation only.
 
-**Prototype branch `p1/wake-path-prototype`.** Delete it after the result commit is on `main`.
+**Prototype branch `p1/wake-path-prototype`.** Delete it after the result pull request is merged.
 
 | Action | Path | Purpose |
 |---|---|---|
@@ -42,7 +42,7 @@ P1 has one branch and one commit on `main`. The prototype branch is never merged
 | create | `test/poppy/prototype/decide-gate.test.ts` | Unit table for `decideGate`. |
 | edit | `package.json`, `pnpm-lock.yaml` | Adds `vitest` as a dev dependency on this branch only. P2 adds it for real. |
 
-**Result commit, straight to `main`.**
+**Result pull request.**
 
 | Action | Path | Purpose |
 |---|---|---|
