@@ -1,9 +1,9 @@
 import { calculateJwkThumbprint, compactVerify, decodeJwt, decodeProtectedHeader, importJWK } from "jose";
 import type { JWK } from "jose";
-import { json } from "./discovery";
-import type { MockResponse } from "./discovery";
-import type { MockKnobs } from "./knobs";
-import type { ViolationId } from "./violations";
+import { json } from "./discovery.ts";
+import type { MockResponse } from "./discovery.ts";
+import type { MockKnobs } from "./knobs.ts";
+import type { ViolationId } from "./violations.ts";
 
 export type Inbound = {
   index: number;

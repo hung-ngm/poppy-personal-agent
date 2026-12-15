@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { json } from "./discovery";
-import type { MockResponse } from "./discovery";
-import type { MockKnobs } from "./knobs";
-import type { Inbound, VerifiedSession } from "./session";
-import type { ViolationId } from "./violations";
+import { json } from "./discovery.ts";
+import type { MockResponse } from "./discovery.ts";
+import type { MockKnobs } from "./knobs.ts";
+import type { Inbound, VerifiedSession } from "./session.ts";
+import type { ViolationId } from "./violations.ts";
 
 export type MockReply = { text: string; data?: Record<string, unknown>; author?: { type: string; name?: string } };
 

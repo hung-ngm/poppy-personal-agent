@@ -1,4 +1,4 @@
-import type { MockKnobs } from "./knobs";
+import type { MockKnobs } from "./knobs.ts";
 
 export const DEFAULT_ORIGIN = "https://mock.test";
 export const OTHER_COMPANY_HOSTS = ["other.test", "evil.test"] as const;

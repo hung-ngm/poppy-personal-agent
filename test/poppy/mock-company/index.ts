@@ -1,17 +1,17 @@
-import { TransportFailure } from "../../../server/utils/poppy/fetch";
-import type { LookupAll, Transport, TransportInit } from "../../../server/utils/poppy/fetch";
-import { createConversations } from "./conversations";
-import type { MockAgentScript, MockConversation } from "./conversations";
-import { DEFAULT_ORIGIN, discoveryResponse, json, mockHosts, OTHER_COMPANY_HOSTS, poppyDocument } from "./discovery";
-import type { MockHosts, MockResponse } from "./discovery";
-import { serveMockCompany } from "./http";
-import { DEFAULT_KNOBS } from "./knobs";
-import type { MockKnobs } from "./knobs";
-import { createSessionVerifier } from "./session";
-import type { Inbound, ResolveAgent } from "./session";
-import type { Violation, ViolationId } from "./violations";
+import { TransportFailure } from "../../../server/utils/poppy/fetch.ts";
+import type { LookupAll, Transport, TransportInit } from "../../../server/utils/poppy/fetch.ts";
+import { createConversations } from "./conversations.ts";
+import type { MockAgentScript, MockConversation } from "./conversations.ts";
+import { DEFAULT_ORIGIN, discoveryResponse, json, mockHosts, OTHER_COMPANY_HOSTS, poppyDocument } from "./discovery.ts";
+import type { MockHosts, MockResponse } from "./discovery.ts";
+import { serveMockCompany } from "./http.ts";
+import { DEFAULT_KNOBS } from "./knobs.ts";
+import type { MockKnobs } from "./knobs.ts";
+import { createSessionVerifier } from "./session.ts";
+import type { Inbound, ResolveAgent } from "./session.ts";
+import type { Violation, ViolationId } from "./violations.ts";
 
-export type { ResolveAgent } from "./session";
+export type { ResolveAgent } from "./session.ts";
 
 export type MockClock = { now(): number; sleep(ms: number): Promise<void> };
 

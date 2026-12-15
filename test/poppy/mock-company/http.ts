@@ -1,8 +1,8 @@
 import { createServer } from "node:http";
 import type { IncomingMessage } from "node:http";
-import { TransportFailure } from "../../../server/utils/poppy/fetch";
-import type { HttpMethod } from "../../../server/utils/poppy/fetch";
-import type { MockCompany } from "./index";
+import { TransportFailure } from "../../../server/utils/poppy/fetch.ts";
+import type { HttpMethod } from "../../../server/utils/poppy/fetch.ts";
+import type { MockCompany } from "./index.ts";
 
 function headersOf(request: IncomingMessage): Record<string, string> {
   const headers: Record<string, string> = {};
