@@ -1,10 +1,52 @@
 export type CompanyText = { source: "company"; company: string; text: string; truncated: boolean };
 
+export type PoppyAct = "add" | "sign_in" | "approval";
+
 export type PoppyToolResult<T> =
   | { status: "ok"; company: string | null; data: T; companyText: CompanyText[] }
-  | { status: "needs_user"; act: "add" | "sign_in" | "approval"; url: string }
+  | { status: "needs_user"; act: PoppyAct; url: string }
   | { status: "unknown_outcome"; reference: string }
   | { status: "error"; code: string; message: string };
+
+export type PoppyWait = { act: PoppyAct; id: string; url: string };
+
+export type PoppyNeedsUser = Extract<PoppyToolResult<never>, { status: "needs_user" }>;
+
+export type PoppyWaitState = { state: "open" | "settled" };
+
+export type PoppyWakePrompt = { displayName: string; instructions: string };
+
+export type PoppyAddData = { domain: string; added: true };
+
+export type PoppyProposeResponse =
+  | { kind: "result"; result: PoppyToolResult<PoppyAddData> }
+  | { kind: "wait"; wait: PoppyWait };
+
+export type PoppyOffers = { agent: boolean; apis: Array<"openapi" | "mcp">; web: boolean };
+
+export type PoppyCompaniesData = {
+  added: Array<{ domain: string; addedAt: string; offers: PoppyOffers | null }>;
+  waiting: Array<{ act: PoppyAct; domain: string; url: string }>;
+  allowed: string[];
+};
+
+export type PoppyAddView = {
+  id: string;
+  status: "proposed" | "added" | "declined";
+  domain: string;
+  requestedDomain: string;
+  name: string | null;
+  nonAscii: boolean;
+};
+
+export type PoppyCompanyRow = {
+  id: string;
+  domain: string;
+  name: string | null;
+  status: "added" | "proposed";
+  addedAt: string | null;
+  url: string;
+};
 
 export type PoppyStopReason = "reply" | "handoff" | "sign_in" | "closed" | "time_limit" | "text_limit" | "interrupted";
 

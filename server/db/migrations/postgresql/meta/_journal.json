@@ -15,6 +15,13 @@
       "when": 1797334986075,
       "tag": "0001_redundant_albert_cleary",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797340262190,
+      "tag": "0002_clever_bruce_banner",
+      "breakpoints": true
     }
   ]
 }

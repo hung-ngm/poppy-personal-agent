@@ -148,7 +148,23 @@ export const poppyWireLog = pgTable("poppy_wire_log", {
   index("poppy_wire_log_user_company_idx").on(t.userId, t.company),
 ]);
 
+export const poppyWaits = pgTable("poppy_waits", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  act: text("act", { enum: ["add", "sign_in", "approval"] }).notNull(),
+  rowId: text("row_id").notNull(),
+  eveSessionId: text("eve_session_id").notNull(),
+  callId: text("call_id").notNull(),
+  sealedCallbackUrl: text("sealed_callback_url").notNull(),
+  deadline: timestamp("deadline").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("poppy_waits_call_idx").on(t.act, t.rowId, t.eveSessionId, t.callId),
+  index("poppy_waits_row_idx").on(t.act, t.rowId),
+]);
+
 export type CompanyRow = typeof poppyCompanies.$inferSelect;
 export type AddedCompanyRow = typeof poppyAddedCompanies.$inferSelect;
 export type SessionRow = typeof poppySessions.$inferSelect;
 export type ConversationRow = typeof poppyConversations.$inferSelect;
+export type WaitRow = typeof poppyWaits.$inferSelect;

@@ -2,7 +2,7 @@ import { createHmac, randomBytes } from "node:crypto";
 
 export const PROTOCOL_ID = /^[A-Za-z0-9_-]{1,256}$/;
 
-export type LocalIdPrefix = "pco" | "pac" | "pky" | "pss" | "pcv";
+export type LocalIdPrefix = "pco" | "pac" | "pky" | "pss" | "pcv" | "pwt";
 
 export type RequestIdPurpose = "message" | "close";
 
