@@ -11,7 +11,7 @@ export type ApiParam = { name: string; in: "path" | "query" | "header"; required
 export type ApiChanges = "none" | "reversible" | "irreversible";
 
 export type UnsupportedReason =
-  | "remote_ref" | "server_url" | "cookie_param" | "param_location" | "reserved_header" | "body_type" | "protocol_endpoint";
+  | "remote_ref" | "server_url" | "server_origin" | "cookie_param" | "param_location" | "reserved_header" | "body_type" | "protocol_endpoint";
 
 export type ApiOperation = {
   api: number;
@@ -61,7 +61,7 @@ const IDEMPOTENCY_KEY = /^idempotency-key$/i;
 const JSON_MEDIA_TYPE = /^application\/(?:[\w.-]+\+)?json(?:\s*;.*)?$/i;
 const SERVER_VARIABLE = /\{([^{}]+)\}/g;
 const UNSUPPORTED_ORDER: readonly UnsupportedReason[] = [
-  "remote_ref", "server_url", "cookie_param", "param_location", "reserved_header", "body_type", "protocol_endpoint",
+  "remote_ref", "server_url", "server_origin", "cookie_param", "param_location", "reserved_header", "body_type", "protocol_endpoint",
 ];
 const CHANGES_RANK: Record<ApiChanges, number> = { none: 0, reversible: 1, irreversible: 2 };
 
@@ -208,7 +208,10 @@ function jsonBody(requestBody: unknown): { body: DocumentOperation["body"]; supp
 
 function projectOperation(
   deps: PoppyDeps,
-  input: { company: CompanyRow; root: JsonObject; documentUrl: URL; endpoints: string[]; path: string; method: HttpMethod; pathItem: JsonObject; raw: JsonObject },
+  input: {
+    company: CompanyRow; root: JsonObject; documentUrl: URL; origins: string[]; endpoints: string[];
+    path: string; method: HttpMethod; pathItem: JsonObject; raw: JsonObject;
+  },
 ): DocumentOperation {
   const context: RefContext = { root: input.root, remote: false, nodes: 0 };
   const operation = resolveRefs(input.raw, context, [], 0) as JsonObject;
@@ -218,6 +221,7 @@ function projectOperation(
   const server = objects(operation.servers)[0] ?? objects(pathItem.servers)[0] ?? objects(input.root.servers)[0] ?? { url: "/" };
   const serverUrl = resolveServer(deps, server, input.documentUrl);
   if (serverUrl === null) reasons.add("server_url");
+  else if (!input.origins.includes(new URL(serverUrl).origin)) reasons.add("server_origin");
 
   const params: ApiParam[] = [];
   let acceptsIdempotencyKey = false;
@@ -263,8 +267,18 @@ function localTarget(root: JsonObject, value: unknown): JsonObject | undefined {
   return isObject(target) ? target : undefined;
 }
 
+function documentOrigin(company: CompanyRow): string[] {
+  try {
+    return company.metadata ? [new URL(company.metadata.documentUrl).origin] : [];
+  }
+  catch {
+    return [];
+  }
+}
+
 function projectDocument(deps: PoppyDeps, company: CompanyRow, root: JsonObject, documentUrl: URL): { operations: DocumentOperation[]; skipped: number } {
   const endpoints = protocolEndpoints(company);
+  const origins = [documentUrl.origin, ...documentOrigin(company)];
   const operations: DocumentOperation[] = [];
   let skipped = 0;
   for (const [path, rawItem] of Object.entries(isObject(root.paths) ? root.paths : {})) {
@@ -277,7 +291,7 @@ function projectDocument(deps: PoppyDeps, company: CompanyRow, root: JsonObject,
         skipped++;
         continue;
       }
-      operations.push(projectOperation(deps, { company, root, documentUrl, endpoints, path, method, pathItem, raw }));
+      operations.push(projectOperation(deps, { company, root, documentUrl, origins, endpoints, path, method, pathItem, raw }));
     }
   }
   return { operations, skipped };

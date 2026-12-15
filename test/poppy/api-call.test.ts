@@ -106,6 +106,18 @@ describe("callApi checks", () => {
     expect(mock!.requests).toHaveLength(before);
   });
 
+  it("never sends to a server on another allowlisted host than the Company's documents", async () => {
+    const { call, warm } = await setup({ productServer: "https://other.test/shop" });
+    const before = await warm();
+    expect(await call({ operation: "getProduct", params: { id: "sku-1" } })).toEqual({
+      status: "error",
+      code: "unsupported_operation",
+      message: "This operation cannot be called: server_origin.",
+    });
+    expect(mock!.requests).toHaveLength(before);
+    expect(mock!.requests.filter((request) => request.host === "other.test")).toEqual([]);
+  });
+
   it("refuses operations it cannot call", async () => {
     const { call } = await setup();
     expect(await call({ operation: "postReview" })).toMatchObject({ status: "error", code: "unsupported_operation", message: expect.stringContaining("remote_ref") });

@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import type { CompanyRow } from "../../server/db/schema/poppy";
+import type { CompanyMetadata, CompanyRow } from "../../server/db/schema/poppy";
 import { findAddedCompany } from "../../server/utils/poppy/added-companies";
 import type { PoppyDeps } from "../../server/utils/poppy/deps";
 import { createSafeFetch } from "../../server/utils/poppy/fetch";
@@ -248,6 +248,39 @@ describe("references and servers", () => {
     expect(operation(index, "GET /relative").serverUrl).toBe("https://api.mock.test/specs/v2");
     expect(operation(index, "GET /templated").serverUrl).toBe("https://api.mock.test/v1");
     expect(operation(index, "GET /root").serverUrl).toBe("https://api.mock.test");
+  });
+});
+
+describe("server origins", () => {
+  it("supports a server only on the origin of poppy.json or of the API document", async () => {
+    const { deps, alice } = await syntheticSetup(() => ({
+      body: openapi({
+        "/relative": { get: { servers: [{ url: "/v1" }], responses: {} } },
+        "/document": { get: { servers: [{ url: "https://api.mock.test/v1" }], responses: {} } },
+        "/company": { get: { servers: [{ url: "https://mock.test/v1" }], responses: {} } },
+        "/sibling": { get: { servers: [{ url: "https://www.mock.test/v1" }], responses: {} } },
+        "/other": { get: { servers: [{ url: "https://other.test/v1" }], responses: {} } },
+        "/port": { get: { servers: [{ url: "https://api.mock.test:8443/v1" }], responses: {} } },
+      }),
+    }));
+    const metadata: CompanyMetadata = {
+      documentUrl: "https://mock.test/.well-known/poppy.json",
+      documentVersion: "1.0",
+      issuer: null,
+      conversationEndpoint: null,
+      sessionDestinations: [],
+      extensions: [],
+      protectedResourceMetadata: null,
+      issuerMetadata: null,
+    };
+    const index = indexOf(await loadApiIndex(deps, companyRow({}, { metadata }), alice));
+    const reason = (ref: string) => operation(index, ref).unsupported;
+    expect(reason("GET /relative")).toBeNull();
+    expect(reason("GET /document")).toBeNull();
+    expect(reason("GET /company")).toBeNull();
+    expect(reason("GET /sibling")).toBe("server_origin");
+    expect(reason("GET /other")).toBe("server_origin");
+    expect(reason("GET /port")).toBe("server_origin");
   });
 });
 

@@ -25,6 +25,7 @@ const OPENAPI_TEXT = readFileSync(new URL("./openapi.json", import.meta.url), "u
 export function openApiDocument(knobs: MockKnobs): Json {
   const document = JSON.parse(OPENAPI_TEXT) as { paths: Record<string, Record<string, Json>> };
   if (knobs.scopeChallenge) document.paths["/orders"]!.get!.security = [{}, { account: [ORDERS_SCOPE] }];
+  if (knobs.productServer !== null) document.paths["/products/{id}"]!.get!.servers = [{ url: knobs.productServer }];
   return document;
 }
 

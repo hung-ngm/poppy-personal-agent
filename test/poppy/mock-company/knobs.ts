@@ -49,6 +49,7 @@ export type MockKnobs = {
   redirectProduct: boolean;
   scopeChallenge: boolean;
   signedUrl: boolean;
+  productServer: string | null;
 };
 
 export const DEFAULT_KNOBS: MockKnobs = {
@@ -92,4 +93,5 @@ export const DEFAULT_KNOBS: MockKnobs = {
   redirectProduct: false,
   scopeChallenge: false,
   signedUrl: false,
+  productServer: null,
 };
