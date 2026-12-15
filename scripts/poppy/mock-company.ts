@@ -4,6 +4,7 @@ import type { MockCompany, ResolveAgent } from "../../test/poppy/mock-company/in
 import { serveMockCompany } from "../../test/poppy/mock-company/http.ts";
 import { DEFAULT_KNOBS } from "../../test/poppy/mock-company/knobs.ts";
 import type { MockKnobs } from "../../test/poppy/mock-company/knobs.ts";
+import { MOCK_PROFILES } from "../../test/poppy/mock-company/fixtures/injection.ts";
 
 const COMPANY_CONVERSATION_SEGMENT = /\/conversations\/[^/]+/;
 
@@ -69,15 +70,23 @@ const { values } = parseArgs({
     "port": { type: "string", default: "4010" },
     "identity-origin": { type: "string", default: "http://localhost:3000" },
     "knobs": { type: "string" },
+    "profile": { type: "string" },
   },
 });
+
+function profileKnob(name: string | undefined): Partial<MockKnobs> {
+  if (name === undefined) return {};
+  const profile = MOCK_PROFILES[name];
+  if (!profile) throw new Error(`Unknown profile: ${name}`);
+  return { profile };
+}
 
 const port = Number(values.port);
 const identityOrigin = values["identity-origin"].replace(/\/+$/, "");
 const mock = createMockCompany({
   origin: `http://localhost:${port}`,
   resolveAgent: agentResolver(identityOrigin),
-  knobs: parseKnobs(values.knobs),
+  knobs: { ...parseKnobs(values.knobs), ...profileKnob(values.profile) },
 });
 const server = await serveMockCompany(withRequestLog(mock), { port });
 console.log(`listening on ${server.origin}`);

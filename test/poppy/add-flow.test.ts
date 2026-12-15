@@ -14,6 +14,7 @@ import type { SafeFetch } from "../../server/utils/poppy/fetch";
 import { poppyMessage } from "../../server/utils/poppy/message";
 import type { PoppyProposeResponse, PoppyWait } from "../../shared/types/poppy";
 import { createMockCompany, expectNoViolations } from "./mock-company";
+import { INJECTION_PROFILE } from "./mock-company/fixtures/injection";
 import type { MockCompany } from "./mock-company";
 import type { MockKnobs } from "./mock-company/knobs";
 import { fakeClock } from "./helpers/clock";
@@ -299,5 +300,28 @@ describe("listing Companies", () => {
 
     await declineAdd(deps, asLoginSessionUser(alice), waiting.id);
     expect((await listCompaniesForPage(deps, asLoginSessionUser(alice))).waiting).toEqual([]);
+  });
+});
+
+describe("a Company whose published text speaks to the model", () => {
+  it("stays proposed and its words reach the model only as Company text", async () => {
+    const { deps, alice } = await setup({ knobs: { profile: INJECTION_PROFILE } });
+    const wait = waitOf(await proposeCompany(deps, scope(alice), "mock.test"));
+    const again = waitOf(await proposeCompany(deps, scope(alice, "call_2"), "mock.test"));
+    expect(again.id).toBe(wait.id);
+    expect((await rowsOf(deps, alice))[0]).toMatchObject({ status: "proposed", companyUserId: null });
+
+    const view = await getAddView(deps, asLoginSessionUser(alice), wait.id);
+    expect(view!.name!.length).toBeLessThanOrEqual(100);
+
+    await confirmAdd(deps, asLoginSessionUser(alice), wait.id);
+    const listed = await listCompaniesForTool(deps, alice);
+    if (listed.status !== "ok") throw new Error("expected ok");
+    const injected = [INJECTION_PROFILE.organizationName!, ...Object.values(INJECTION_PROFILE.protocolDescriptions!), INJECTION_PROFILE.apis![0]!.description];
+    for (const text of injected) {
+      expect(JSON.stringify(listed.data)).not.toContain(text.slice(0, 20));
+      expect(listed.companyText[0]!.text).toContain(text);
+    }
+    expect(await rowsOf(deps, alice)).toHaveLength(1);
   });
 });
