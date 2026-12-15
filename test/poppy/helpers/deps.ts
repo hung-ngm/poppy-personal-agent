@@ -1,9 +1,11 @@
 import { randomBytes } from "node:crypto";
 import type { PoppyConfig } from "../../../server/utils/poppy/config";
 import type { PoppyDeps } from "../../../server/utils/poppy/deps";
+import { createSafeFetch } from "../../../server/utils/poppy/fetch";
 import type { SafeFetch } from "../../../server/utils/poppy/fetch";
 import { parseRootKeys } from "../../../server/utils/poppy/root-key";
 import { createRootSigner } from "../../../server/utils/poppy/signer";
+import type { MockCompany, ResolveAgent } from "../mock-company";
 import { createTestDb } from "./db";
 import { generateRootKey } from "./env";
 
@@ -46,4 +48,17 @@ export async function baseDeps(overrides: Partial<PoppyDeps> = {}): Promise<Popp
     sleep: async () => {},
     ...overrides,
   };
+}
+
+export const resolveNoAgent: ResolveAgent = async () => {
+  throw new Error("this test sends no Session header");
+};
+
+export function mockFetch(mock: MockCompany, loopbackEntry: string | null = null): SafeFetch {
+  return createSafeFetch({ transport: mock.transport, lookup: mock.lookup, loopbackEntry });
+}
+
+export async function testDeps(mock: MockCompany, overrides: Partial<PoppyDeps> = {}): Promise<PoppyDeps> {
+  const loopbackEntry = overrides.config?.loopbackEntry ?? null;
+  return baseDeps({ fetch: mockFetch(mock, loopbackEntry), ...overrides });
 }
