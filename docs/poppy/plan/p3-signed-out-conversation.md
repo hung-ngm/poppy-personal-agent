@@ -1112,7 +1112,7 @@ One message longer than `limit` must be cut whichever way you choose. `test/popp
 - [x] `test/poppy/company-text.test.ts`. The contract cases from the owner-written piece, plus the owner's policy test. `toCompanyText` turns `see https://x.test/a?token=1#f` into `see https://x.test/a`.
 - [x] `test/poppy/conversations.test.ts`. A start, a reply, and a close end with `closed: true`. `hasMorePages: 3` reads 3 pages in one step. `repeatEvents` reports each event once. `cursorExpired` sets `missedEvents` and repeats nothing. `unknownEventType` is skipped. `unknownRole` and `forgedUserMessage` become Company text. `unknownHandoff` reads as `pending`. A retried send with an accepted `lastRequest` sends nothing. A retried send with a `sending` or `unknown` state sends the same id, path, and body again. `dropAfterAccept: "always"` returns `unknown_outcome` whose `reference` is the local conversation id, after 3 attempts with one request id. A second message within 60 seconds of an unanswered one returns `conversation_busy`. A replayed read with the same keys returns the same events, and a lost step result never loses an event.
 - [x] `test/poppy/message.test.ts`. `company_not_added` and `company_not_allowed` send no request. Another app user's conversation id returns `conversation_not_found` with no request. A changed identifier returns `company_identity_changed` and ends the live Sessions. `handoffPending`, `responderHuman`, `authorizationEvent`, `closedByCompany`, and `workingStuck` each give the expected `stoppedBecause`. No result holds a Company URL with a query string.
-- [ ] `test/poppy/wait-loop.test.ts`. `waitForReply` stops on each `stoppedBecause` value. It pauses only when `pauseMs` is above 0, stops at `MAX_READS`, commits the last read index once, passes a falling text budget, and merges Company text in order.
+- [x] `test/poppy/wait-loop.test.ts`. `waitForReply` stops on each `stoppedBecause` value. It pauses only when `pauseMs` is above 0, stops at `MAX_READS`, commits the last read index once, passes a falling text budget, and merges Company text in order.
 - [ ] `test/poppy/injection.test.ts`. The assertions in step 24.
 
 ### Live
@@ -1132,7 +1132,7 @@ Every budget is a guess until the first measurement sets the baseline.
 - [ ] **Wire log insert with the cap.** Same bench, with 500 rows already in scope. The metric is `writeWireRow` time. Fail when p95 is above 8 ms.
 - [ ] **Internal hop.** Read `hop_ms` from the Cliffside Retail conversation run. Fail when p95 is above 400 ms.
 - [ ] **Cold discovery.** Read `discovery_ms` from the first `mark-added.ts` run after the deploy, which makes the first discovery. Fail when it is above 2,500 ms.
-- [ ] **Replay growth.** In `wait-loop.test.ts`, run `workingStuck` with `capWait: 0` for the full limit. The metric is the count of `WaitIo` step calls plus pauses. Fail when it is above 83.
+- [x] **Replay growth.** In `wait-loop.test.ts`, run `workingStuck` with `capWait: 0` for the full limit. The metric is the count of `WaitIo` step calls plus pauses. Fail when it is above 83.
 
 ### Production
 
