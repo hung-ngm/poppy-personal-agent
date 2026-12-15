@@ -195,10 +195,12 @@ const parkStep = (park: PoppyPark): PoppyMessageStep =>
 
 type Need = { scopes: string[] | null; sentWith: string | null; accepted: ConversationStep | null };
 
-async function grantedScopes(deps: PoppyDeps, accountId: string | null): Promise<string[]> {
+async function grantedScopes(deps: PoppyDeps, call: ConversationCall, accountId: string | null): Promise<string[]> {
   if (accountId === null) return [];
   const [account] = await deps.db.select({ scopes: poppyAccounts.scopes, status: poppyAccounts.status })
-    .from(poppyAccounts).where(eq(poppyAccounts.id, accountId)).limit(1);
+    .from(poppyAccounts)
+    .where(and(eq(poppyAccounts.id, accountId), eq(poppyAccounts.userId, call.userId), eq(poppyAccounts.addedCompanyId, call.added.id)))
+    .limit(1);
   return account?.status === "signed_in" ? scopeList(account.scopes) : [];
 }
 
@@ -211,7 +213,7 @@ async function stepWithAccount(
   try {
     const step = await run({ ...checked.call, accountId });
     if (!step.signInRequested) return step;
-    const granted = await grantedScopes(deps, accountId);
+    const granted = await grantedScopes(deps, checked.call, accountId);
     if (accountId !== null && step.signInScopes !== null && step.signInScopes.every((scope) => granted.includes(scope))) {
       return { ...step, signInRequested: false, signInScopes: null };
     }

@@ -18,7 +18,7 @@ import { budgetCompanyText, COMPANY_TEXT_LIMIT, toCompanyText } from "./company-
 import { isAllowedDomain } from "./config";
 import type { PoppyDeps } from "./deps";
 import { discoverCompany, normalizeDomain } from "./discovery";
-import { companyRequest, endpointKey, isUnder, protocolEndpoints, retryAfterMs } from "./engine";
+import { ACCOUNT_NOT_THE_CALLERS, companyRequest, endpointKey, isUnder, protocolEndpoints, retryAfterMs } from "./engine";
 import type { CompanyAnswer, SessionTarget, StoppedCode } from "./engine";
 import { parseJsonStrict } from "./fetch";
 import { idempotencyKeyFor, requestIdFor } from "./ids";
@@ -407,6 +407,9 @@ export async function callApi(deps: PoppyDeps, scope: PoppyCallScope, input: Pop
       ...(accountId === null ? {} : { auth: { kind: "account" as const, accountId } }),
     });
     if (answer.type === "signed_out") return signInError("signed_out", domain);
+    if (answer.type === "refused" && answer.reason === ACCOUNT_NOT_THE_CALLERS) {
+      return apiError("account_unknown", `That account is not one of the user's accounts at ${domain}. poppy_companies lists them.`);
+    }
     if (answer.type === "challenge") {
       if (chosen) return signInError("scope_not_granted", domain);
       const meta = readSignInMetadata(added.company);

@@ -142,6 +142,15 @@ async function markSignedOutByCompany(db: PoppyDeps["db"], row: AccountRow, now:
   return { signedOut: "company" };
 }
 
+export type AccountOwner = { userId: string; addedCompanyId: string };
+
+export async function isAccountOf(deps: PoppyDeps, accountId: string, owner: AccountOwner): Promise<boolean> {
+  const [row] = await deps.db.select({ id: poppyAccounts.id }).from(poppyAccounts)
+    .where(and(eq(poppyAccounts.id, accountId), eq(poppyAccounts.userId, owner.userId), eq(poppyAccounts.addedCompanyId, owner.addedCompanyId)))
+    .limit(1);
+  return row !== undefined;
+}
+
 export async function accessFor(deps: PoppyDeps, accountId: string): Promise<AccountAccess | SignedOut | RefreshUnavailable> {
   const [row] = await deps.db.select().from(poppyAccounts).where(eq(poppyAccounts.id, accountId)).limit(1);
   if (!row) return { signedOut: "user" };

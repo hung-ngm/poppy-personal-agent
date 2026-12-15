@@ -4,7 +4,7 @@ import type { CompanyRow, SessionRow } from "../../db/schema/poppy";
 import { isAllowedDomain, isBlockedDomain } from "./config";
 import type { PoppyDeps } from "./deps";
 import type { HttpMethod, SafeAnswer } from "./fetch";
-import { accessFor, refreshAccount } from "./accounts";
+import { accessFor, isAccountOf, refreshAccount } from "./accounts";
 import type { AccountAccess } from "./accounts";
 import { challengeError, challengeScope, parseChallenges } from "./challenges";
 import { randomToken } from "./ids";
@@ -76,6 +76,7 @@ export type CompanyAnswer =
 export const DISCOVERY_STEPS: ReadonlySet<WireStep> = new Set(["poppy_json", "supported_version", "protected_resource", "authorization_server"]);
 export const DISCOVERY_CAPS = { timeoutMs: 5_000, maxBytes: 100_000 } as const;
 export const PROTOCOL_CAPS = { timeoutMs: 10_000, maxBytes: 1_000_000 } as const;
+export const ACCOUNT_NOT_THE_CALLERS = "account_not_the_callers";
 export const MAX_RESENDS = 2;
 export const LONGEST_RETRY_AFTER_WAIT_MS = 5_000;
 export const RETRY_AFTER_DEFAULT_MS = 1_000;
@@ -349,9 +350,10 @@ export async function companyRequest(deps: PoppyDeps, request: CompanyRequest): 
 
   const firstGate = hostGate(deps, request.company, rendered.url);
   if (firstGate) return refuse(firstGate);
-  if (request.auth && !request.target) return refuse("token_without_session");
   let access: AccountAccess | undefined;
   if (request.auth) {
+    if (!request.target) return refuse("token_without_session");
+    if (!await isAccountOf(deps, request.auth.accountId, request.target.scope)) return refuse(ACCOUNT_NOT_THE_CALLERS);
     const got = await accessFor(deps, request.auth.accountId);
     if ("signedOut" in got) return { type: "signed_out", by: got.signedOut };
     if ("error" in got) return { type: "never_sent" };

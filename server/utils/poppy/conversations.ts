@@ -6,7 +6,7 @@ import { budgetCompanyText, COMPANY_TEXT_LIMIT, messageText, toCompanyText } fro
 import type { CompanyMessage } from "./company-text";
 import type { PoppyDeps } from "./deps";
 import { challengeScope, parseChallenges } from "./challenges";
-import { companyErrorCode, companyRequest } from "./engine";
+import { ACCOUNT_NOT_THE_CALLERS, companyErrorCode, companyRequest } from "./engine";
 import type { CompanyAnswer, CompanyUrl, SessionTarget, WireStep } from "./engine";
 import { parseJsonStrict } from "./fetch";
 import { newLocalId, PROTOCOL_ID, requestIdFor } from "./ids";
@@ -47,6 +47,7 @@ export const CONVERSATION_ERRORS = {
   company_not_allowed: "The Company is not on this deployment's Company allowlist.",
   company_blocked: "This deployment never contacts that Company.",
   request_refused: "The request was refused before it was sent.",
+  account_unknown: "That account is not one of the User's accounts at this Company. poppy_companies lists them.",
   no_compatible_version: "The Company does not support a protocol version this deployment speaks.",
   no_conversation_endpoint: "The Company does not offer conversations.",
   invalid_session: "The Company rejected this deployment's Session. The Operator needs to check the identity.",
@@ -168,6 +169,7 @@ export function failureFor(answer: CompanyAnswer): ConversationFailure | Convers
     case "refused":
       if (answer.reason === "not_allowed") return new ConversationFailure("company_not_allowed");
       if (answer.reason === "blocked") return new ConversationFailure("company_blocked");
+      if (answer.reason === ACCOUNT_NOT_THE_CALLERS) return new ConversationFailure("account_unknown");
       return new ConversationFailure("request_refused");
     case "never_sent":
     case "maybe_sent":
