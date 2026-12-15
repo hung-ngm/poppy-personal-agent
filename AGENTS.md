@@ -38,6 +38,10 @@ personal-agent-template/
 - [Customization](docs/CUSTOMIZATION.md) — Rename agent, add tools, integrations
 - [README](README.md) — Quick start and feature overview
 
+## Landing work
+
+Never commit to `main`. Work on a branch and open a pull request. Write its body with `/mattpocock-skills:pr`.
+
 ## Code comments
 
 Write no comments in code. When code seems to need one, carry the reason in a name, a type, a constant, or a test, and put the history in the commit message. Before committing, delete every comment the change adds.
