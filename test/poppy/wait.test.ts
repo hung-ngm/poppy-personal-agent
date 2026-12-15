@@ -1,6 +1,9 @@
 import { eq } from "drizzle-orm";
+import { ConnectionAuthorizationFailedError, ConnectionAuthorizationRequiredError } from "eve/connections";
+import type { ToolContext } from "eve/tools";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { poppyWaits } from "../../server/db/schema/poppy";
+import { awaitUser, POPPY_WAIT_CAP_MS, poppyWait, waitAuthKey } from "../../agent/lib/poppy-wait";
+import { poppyAddedCompanies, poppyWaits } from "../../server/db/schema/poppy";
 import { confirmAdd, declineAdd, proposeCompany } from "../../server/utils/poppy/added-companies";
 import type { PoppyDeps } from "../../server/utils/poppy/deps";
 import { openSecret } from "../../server/utils/poppy/kek";
@@ -11,6 +14,7 @@ import { fakeClock } from "./helpers/clock";
 import { resolveNoAgent, TEST_IDENTITY_ORIGIN, testConfig, testDeps } from "./helpers/deps";
 import { withPoppyEnv } from "./helpers/env";
 import { asLoginSessionUser, insertUser } from "./helpers/fixtures";
+import { serveInternalApi } from "./helpers/internal-api";
 
 let mock: MockCompany | undefined;
 let env: Awaited<ReturnType<typeof withPoppyEnv>>;
@@ -147,5 +151,101 @@ describe("the Nuxt half of the wait", () => {
     expect(String(errors.mock.calls[0]![0])).not.toContain("/eve/v1/");
     expect(await deps.db.select().from(poppyWaits)).toEqual([]);
     errors.mockRestore();
+  });
+});
+
+type AwaitContext = Pick<ToolContext, "getToken" | "callId" | "session">;
+
+const user = (id: string) => ({ type: "user" as const, id });
+const connectionFor = (pageUrl: string, callId = "call:1/x") =>
+  ({ url: `${pageUrl}#session=${encodeURIComponent("eve 1")}&call=${encodeURIComponent(callId)}` });
+
+function awaitContext(getToken: AwaitContext["getToken"], callId = "call:1/x"): AwaitContext {
+  return { getToken, callId, session: { id: "eve 1" } as AwaitContext["session"] };
+}
+
+describe("the Eve half of the wait", () => {
+  it("asks for the page while the row is open and returns the marker once it settles", async () => {
+    const { deps, alice, id } = await proposed();
+    serveInternalApi(deps);
+    const connection = connectionFor(actPageUrl(deps.config, "add", id));
+    await expect(poppyWait.getToken({ principal: user(alice), connection })).rejects.toBeInstanceOf(ConnectionAuthorizationRequiredError);
+    await declineAdd(deps, asLoginSessionUser(alice), id);
+    expect(await poppyWait.getToken({ principal: user(alice), connection })).toEqual({ token: `poppy:add:${id}:settled` });
+  });
+
+  it("fails without a grant for a missing row or another app user's row", async () => {
+    const { deps, bob, id } = await proposed();
+    serveInternalApi(deps);
+    const connection = connectionFor(actPageUrl(deps.config, "add", id));
+    const missing = poppyWait.getToken({ principal: user(bob), connection });
+    await expect(missing).rejects.toBeInstanceOf(ConnectionAuthorizationFailedError);
+    await expect(missing).rejects.toMatchObject({ reason: "poppy_row_missing" });
+  });
+
+  it("ends the wait on a forged callback without changing the row", async () => {
+    const { deps, alice, id } = await proposed();
+    serveInternalApi(deps);
+    const connection = connectionFor(actPageUrl(deps.config, "add", id));
+    const token = await poppyWait.completeAuthorization({
+      principal: user(alice),
+      connection,
+      callbackUrl: callbackUrl("forged"),
+      callback: { method: "POST", params: { status: "added" }, body: "status=added" },
+    });
+    expect(token).toEqual({ token: `poppy:add:${id}:settled` });
+    const [row] = await deps.db.select().from(poppyAddedCompanies).where(eq(poppyAddedCompanies.id, id));
+    expect(row).toMatchObject({ status: "proposed", companyUserId: null });
+  });
+
+  it("parks with the ids from the fragment and shows the page without them, for one hour", async () => {
+    const { deps, alice, id } = await proposed();
+    serveInternalApi(deps);
+    const pageUrl = actPageUrl(deps.config, "add", id);
+    const started = Date.now();
+    const { challenge } = await poppyWait.startAuthorization({
+      principal: user(alice),
+      connection: connectionFor(pageUrl),
+      callbackUrl: callbackUrl("att"),
+    });
+    expect(challenge).toMatchObject({
+      url: pageUrl,
+      displayName: "Add mock.test",
+      instructions: "Open this page while signed in to add or decline this Company.",
+    });
+    expect(Math.abs(Date.parse(challenge.expiresAt!) - (started + POPPY_WAIT_CAP_MS))).toBeLessThan(5_000);
+    const [row] = await deps.db.select().from(poppyWaits);
+    expect(row).toMatchObject({ userId: alice, act: "add", rowId: id, eveSessionId: "eve 1", callId: "call:1/x" });
+    expect(openSecret(row!.sealedCallbackUrl, `poppy_waits.sealed_callback_url:${row!.id}`)).toBe(callbackUrl("att"));
+  });
+
+  it("rethrows the required error so that Eve parks the call", async () => {
+    const wait = { act: "add" as const, id: "pac_AAAAAAAAAAAAAAAAAAAAAA", url: `${TEST_IDENTITY_ORIGIN}/poppy/add/pac_AAAAAAAAAAAAAAAAAAAAAA` };
+    const required = new ConnectionAuthorizationRequiredError("poppy");
+    await expect(awaitUser(awaitContext(async () => {
+      throw required;
+    }), wait)).rejects.toBe(required);
+  });
+
+  it("turns a cancelled sign-in into needs_user with the page URL", async () => {
+    const wait = { act: "add" as const, id: "pac_AAAAAAAAAAAAAAAAAAAAAA", url: `${TEST_IDENTITY_ORIGIN}/poppy/add/pac_AAAAAAAAAAAAAAAAAAAAAA` };
+    const cancelled = async () => {
+      throw new ConnectionAuthorizationFailedError("poppy", { reason: "sign_in_cancelled", retryable: false });
+    };
+    expect(await awaitUser(awaitContext(cancelled), wait)).toEqual({ status: "needs_user", act: "add", url: wait.url });
+  });
+
+  it("passes a per-call auth key and the page URL with the call's ids to Eve", async () => {
+    const wait = { act: "add" as const, id: "pac_AAAAAAAAAAAAAAAAAAAAAA", url: `${TEST_IDENTITY_ORIGIN}/poppy/add/pac_AAAAAAAAAAAAAAAAAAAAAA` };
+    const getToken = vi.fn(async () => ({ token: "poppy:add:settled" }));
+    expect(await awaitUser(awaitContext(getToken, "toolu_01:ABC/def?ghi"), wait)).toBe("settled");
+    expect(getToken).toHaveBeenCalledWith(poppyWait, {
+      authKey: waitAuthKey(wait, "toolu_01:ABC/def?ghi"),
+      connection: { url: `${wait.url}#session=eve%201&call=toolu_01%3AABC%2Fdef%3Fghi` },
+    });
+    const authKey = waitAuthKey(wait, "toolu_01:ABC/def?ghi");
+    expect(authKey).toBe("poppy.add.pac_AAAAAAAAAAAAAAAAAAAAAA.toolu_01ABCdefghi");
+    expect(authKey).toMatch(/^[A-Za-z0-9_.:-]+$/);
+    expect(waitAuthKey(wait, "x".repeat(100))).toBe(`poppy.add.${wait.id}.${"x".repeat(40)}`);
   });
 });
