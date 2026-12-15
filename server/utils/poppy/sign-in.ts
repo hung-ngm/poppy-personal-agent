@@ -12,14 +12,14 @@ import {
 import { displayName, findAddedCompany } from "./added-companies";
 import type { PoppyDeps } from "./deps";
 import { createDpopKey, dpopThumbprint } from "./dpop";
-import { newLocalId } from "./ids";
+import { newLocalId, requestIdFor } from "./ids";
 import { openSecret, sealSecret } from "./kek";
 import { authorizationFields, exchangeCode, pushAuthorizationRequest, revokeRefreshToken } from "./oauth";
 import type { OAuthTarget, TokenResponse } from "./oauth";
 import { signInError, signInOutcome } from "../../../shared/utils/poppy-sign-in";
 import { actPageUrl, wake } from "./waits";
 
-export type SignInFollowUp = { key: string; tool: "poppy_api_call" | "poppy_message"; sentAt: string | null };
+export type SignInFollowUp = { key: string; tool: "poppy_sign_in" | "poppy_api_call" | "poppy_message"; sentAt: string | null };
 
 export type SignInMetadata = {
   issuer: string;
@@ -439,6 +439,14 @@ export async function requestSignIn(
   scope: PoppyCallScope,
   input: { company: string; scopes: string[]; account?: string },
 ): Promise<PoppyInternalAnswer<PoppyAccountSummary>> {
+  const followUpKey = requestIdFor(deps.requestIdKey, scope, "follow_up");
+  const followUp = await followUpStep(deps, scope.userId, followUpKey);
+  if (followUp.kind === "park") return followUp.park;
+  if (followUp.kind === "settled") return signInError(followUp.code, input.company);
+  if (followUp.kind === "send") {
+    const [account] = await deps.db.select().from(poppyAccounts).where(eq(poppyAccounts.id, followUp.accountId)).limit(1);
+    if (account) return { status: "ok", company: input.company, data: accountSummary(account), companyText: [] };
+  }
   const found = await findAddedCompany(deps, scope.userId, input.company);
   if (!found) {
     return { status: "error", code: "company_not_added", message: `Ask the user to add ${input.company} first with poppy_propose_company.` };
@@ -474,6 +482,7 @@ export async function requestSignIn(
     scopes: needed,
     target,
     source: "poppy_sign_in",
+    followUp: { key: followUpKey, tool: "poppy_sign_in" },
   });
   if ("error" in opened) return signInError(opened.error, input.company);
   return { status: "park", act: "sign_in", signInId: opened.signInId, url: opened.url };

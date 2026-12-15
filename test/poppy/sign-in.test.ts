@@ -14,7 +14,7 @@ import type { PoppyDb } from "../../server/utils/poppy/deps";
 import { listCompaniesForTool } from "../../server/utils/poppy/added-companies";
 import { openSecret } from "../../server/utils/poppy/kek";
 import {
-  cancelSignIn, hashState, openSignIn, readSignInForPage, readSignInMetadata, requestSignIn, settleSignIn, SignInUnavailable, startSignIn,
+  cancelSignIn, finishSignIn, hashState, openSignIn, readSignInForPage, readSignInMetadata, requestSignIn, settleSignIn, SignInUnavailable, startSignIn,
   unknownScopes,
 } from "../../server/utils/poppy/sign-in";
 import { actReaders, waitState } from "../../server/utils/poppy/waits";
@@ -442,7 +442,7 @@ describe("sign-in attempts", () => {
   });
 
   describe("requestSignIn", () => {
-    const scope = (userId: string) => ({ userId, eveSessionId: "eve_1", callId: "call_1" });
+    const scope = (userId: string, callId = "call_1") => ({ userId, eveSessionId: "eve_1", callId });
 
     it("parks on a new attempt, answers ok when an account covers, and asks to choose between two", async () => {
       const k = await setup();
@@ -453,17 +453,38 @@ describe("sign-in attempts", () => {
         id, userId: k.alice, addedCompanyId: k.added.id, issuer: "https://auth.mock.test", label, status: "signed_in", scopes: "orders:read", signedInAt: new Date(),
       });
       await account("pau_aaaaaaaaaaaaaaaaaaaaaa", "Personal");
-      expect(await requestSignIn(k.deps, scope(k.alice), { company: "mock.test", scopes: ["orders:read"] })).toEqual({
+      expect(await requestSignIn(k.deps, scope(k.alice, "call_2"), { company: "mock.test", scopes: ["orders:read"] })).toEqual({
         status: "ok",
         company: "mock.test",
         data: { id: "pau_aaaaaaaaaaaaaaaaaaaaaa", label: "Personal", status: "signed_in", signedOutBy: null, scopes: ["orders:read"] },
         companyText: [],
       });
       await account("pau_bbbbbbbbbbbbbbbbbbbbbb", "Business");
-      expect(await requestSignIn(k.deps, scope(k.alice), { company: "mock.test", scopes: ["orders:read"] }))
+      expect(await requestSignIn(k.deps, scope(k.alice, "call_3"), { company: "mock.test", scopes: ["orders:read"] }))
         .toMatchObject({ status: "error", code: "account_choice_needed" });
-      expect(await requestSignIn(k.deps, scope(k.alice), { company: "mock.test", scopes: ["orders:write"], account: "pau_bbbbbbbbbbbbbbbbbbbbbb" }))
+      expect(await requestSignIn(k.deps, scope(k.alice, "call_4"), { company: "mock.test", scopes: ["orders:write"], account: "pau_bbbbbbbbbbbbbbbbbbbbbb" }))
         .toMatchObject({ status: "park" });
+    });
+
+    it("answers a re-run of the same call with its own attempt's outcome, once, and never opens another attempt", async () => {
+      const k = await setup();
+      const call = scope(k.alice, "call_rerun");
+      const first = await requestSignIn(k.deps, call, { company: "mock.test", scopes: ["orders:read"], account: "new" });
+      if (first.status !== "park") throw new Error("expected a park");
+      expect(await requestSignIn(k.deps, call, { company: "mock.test", scopes: ["orders:read"], account: "new" })).toEqual(first);
+      await cancelSignIn(k.deps, k.alice, first.signInId);
+      expect(await requestSignIn(k.deps, call, { company: "mock.test", scopes: ["orders:read"], account: "new" }))
+        .toMatchObject({ status: "error", code: "sign_in_declined" });
+      expect(await k.deps.db.select().from(poppySignIns)).toHaveLength(1);
+
+      const again = scope(k.alice, "call_again");
+      const second = await requestSignIn(k.deps, again, { company: "mock.test", scopes: ["orders:read"], account: "new" });
+      if (second.status !== "park") throw new Error("expected a park");
+      const location = await k.approve(await k.start(second.signInId));
+      await finishSignIn(k.deps, { userId: k.alice, loginSessionId: LOGIN_SESSION, query: Object.fromEntries(location.searchParams) });
+      expect(await requestSignIn(k.deps, again, { company: "mock.test", scopes: ["orders:read"], account: "new" }))
+        .toMatchObject({ status: "ok", data: { status: "signed_in", scopes: ["orders:read"] } });
+      expect(await k.deps.db.select().from(poppySignIns)).toHaveLength(2);
     });
 
     it("answers company_not_added for a Company the user has not added", async () => {
