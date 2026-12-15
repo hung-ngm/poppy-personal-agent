@@ -3,11 +3,13 @@ import { eq } from "drizzle-orm";
 import { calculateJwkThumbprint, compactVerify, decodeJwt, decodeProtectedHeader, importJWK } from "jose";
 import type { JWK } from "jose";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { poppyKeys } from "../../server/db/schema/poppy";
+import { poppyCompanies, poppyKeys } from "../../server/db/schema/poppy";
 import type { PoppyDeps } from "../../server/utils/poppy/deps";
 import { createDpopKey, dpopProof, MAX_REMEMBERED_NONCES, rememberDpopNonce, rememberedDpopNonce } from "../../server/utils/poppy/dpop";
 import { companyRequest } from "../../server/utils/poppy/engine";
 import { openSecret } from "../../server/utils/poppy/kek";
+import { pushAuthorizationRequest } from "../../server/utils/poppy/oauth";
+import { readSignInMetadata } from "../../server/utils/poppy/sign-in";
 import { expectNoViolations } from "./mock-company";
 import type { MockCompany } from "./mock-company";
 import { fakeClock } from "./helpers/clock";
@@ -121,6 +123,18 @@ describe("dpopProof", () => {
     expect(next.nonce).toBe(nonce);
     const elsewhere = decodeJwt(await dpopProof(deps, keyId, { method: "GET", url: "https://api.mock.test/shop/orders" }));
     expect(elsewhere).not.toHaveProperty("nonce");
+  });
+
+  it("sends no proof when the issuer does not list ES256", async () => {
+    const { deps, alice } = await setup({ dpop: "off" });
+    const added = await markAdded(deps, alice, "mock.test");
+    const [company] = await deps.db.select().from(poppyCompanies).where(eq(poppyCompanies.id, added.companyId!));
+    const meta = readSignInMetadata(company!);
+    if ("refused" in meta) throw new Error(meta.refused);
+    const { keyId } = await createDpopKey(deps, { userId: alice, addedCompanyId: added.id });
+    const pushed = await pushAuthorizationRequest(deps, { ...meta, company: "mock.test", userId: alice }, { scope: "orders:read", state: "s", codeChallenge: "c".repeat(43) }, keyId);
+    expect(pushed.ok).toBe(true);
+    expect(mock.requests.filter((request) => request.headers.dpop !== undefined)).toEqual([]);
   });
 
   it("remembers at most 500 origins and forgets the oldest", () => {

@@ -420,7 +420,7 @@ The names are in the README section "Shared engine exports". These are the ones 
 
 11. P3's Wire log stores no header, no body, and no query, only the step, method, origin, path template, status, outcome, and duration (P3 build step 6). No OAuth field can reach it, so P6 adds no redaction. The test below proves it.
 
-- [ ] **Check.** `test/poppy/oauth.test.ts` passes. Assertion claims are exact, `aud` is never the token endpoint, and 1,000 assertions have 1,000 distinct `jti` values. The `replayed_assertion_jti` break leaves `mock.violations` empty. No exchange is resent after a timeout. The Wire log rows hold no Mock token prefix.
+- [x] **Check.** `test/poppy/oauth.test.ts` passes. Assertion claims are exact, `aud` is never the token endpoint, and 1,000 assertions have 1,000 distinct `jti` values. The `replayed_assertion_jti` break leaves `mock.violations` empty. No exchange is resent after a timeout. The Wire log rows hold no Mock token prefix.
 
 ### Step 5. DPoP keys and proofs
 
@@ -444,7 +444,7 @@ The names are in the README section "Shared engine exports". These are the ones 
 	- Nonces live in a per-instance map keyed by origin, capped at 500 entries. A nonce is not a secret, and a cold instance learns it again with one `use_dpop_nonce` answer. So it needs no table.
 	- No proof goes to the revocation endpoint.
 
-- [ ] **Check.** `test/poppy/dpop.test.ts` passes. Proof claims and `htu` are exact. A `DPoP-Nonce` from one answer appears in the next proof to that origin. Two Added Companies never share a key. No proof is sent when the issuer does not list `ES256`.
+- [x] **Check.** `test/poppy/dpop.test.ts` passes. Proof claims and `htu` are exact. A `DPoP-Nonce` from one answer appears in the next proof to that origin. Two Added Companies never share a key. No proof is sent when the issuer does not list `ES256`.
 
 ### Step 6. Sign-in attempts, the sign-in page, and `poppy_sign_in`
 
