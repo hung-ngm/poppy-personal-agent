@@ -21,6 +21,13 @@ export const poppyWaitParamsSchema = z.object({ act: z.enum(["add", "sign_in", "
 export const poppyWaitQuerySchema = z.object({ userId: z.string().trim().min(1) });
 export const poppyCallbackUrlBodySchema = poppyCallScopeSchema.extend({ callbackUrl: z.url().max(2048) });
 export const poppyRowParamsSchema = z.object({ id: z.string().regex(/^pac_[A-Za-z0-9_-]{22}$/) });
+export const poppySignInParamsSchema = z.object({ id: z.string().regex(/^psi_[A-Za-z0-9_-]{22}$/) });
+export const poppySignInStartBodySchema = z.object({ label: z.string().max(200).nullish() }).nullish();
+export const poppySignInBodySchema = poppyCallScopeSchema.extend({
+  company: companyDomain,
+  scopes: z.array(z.string().trim().min(1).max(200).regex(/^[\x21\x23-\x5B\x5D-\x7E]+$/)).min(1).max(20),
+  account: z.union([z.literal("new"), z.string().regex(/^pau_[A-Za-z0-9_-]{22}$/)]).optional(),
+});
 
 export const poppyMessageBodySchema = poppyCallScopeSchema.extend({
   company: companyDomain,

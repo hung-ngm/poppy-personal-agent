@@ -7,6 +7,7 @@ import type { PoppyConfig } from "./config";
 import type { PoppyDeps } from "./deps";
 import { newLocalId } from "./ids";
 import { openSecret, sealSecret } from "./kek";
+import { readSignInAct } from "./sign-in";
 
 export const WAIT_CAP_MS = 3_600_000;
 export const WAKE_TIMEOUT_MS = 5_000;
@@ -36,7 +37,9 @@ const readAddRow: ActReader = async (deps, id) => {
 
 const noRowsYet: ActReader = async () => undefined;
 
-export const actReaders: Record<PoppyAct, ActReader> = { add: readAddRow, sign_in: noRowsYet, approval: noRowsYet };
+const readSignInRow: ActReader = (deps, id) => readSignInAct(deps, id);
+
+export const actReaders: Record<PoppyAct, ActReader> = { add: readAddRow, sign_in: readSignInRow, approval: noRowsYet };
 
 export function actPageUrl(config: PoppyConfig, act: PoppyAct, id: string): string {
   return `${config.identityOrigin}/poppy/${ACT_PAGES[act]}/${id}`;

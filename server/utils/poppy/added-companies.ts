@@ -21,6 +21,7 @@ import type { PoppyDeps } from "./deps";
 import { discoverCompany } from "./discovery";
 import { newCompanyUserId, newLocalId } from "./ids";
 import type { LoginSessionUserId } from "./login-session-brand";
+import { pendingSignIns } from "./sign-in";
 import { actPageUrl, wake } from "./waits";
 
 export const COMPANY_NAME_LIMIT = 100;
@@ -196,6 +197,7 @@ async function pairsOf(deps: PoppyDeps, userId: string): Promise<{ added: AddedC
 
 export async function listCompaniesForTool(deps: PoppyDeps, userId: string): Promise<PoppyToolResult<PoppyCompaniesData>> {
   const pairs = await pairsOf(deps, userId);
+  const signIns = await pendingSignIns(deps, userId);
   const added = pairs.filter((pair) => pair.added.status === "added");
   const holds = (entry: string) => added.some(({ company }) => company.domain === entry || company.requestedDomains.includes(entry));
   const companyText = budgetCompanyText(
@@ -213,7 +215,8 @@ export async function listCompaniesForTool(deps: PoppyDeps, userId: string): Pro
       })),
       waiting: pairs
         .filter((pair) => pair.added.status === "proposed")
-        .map((pair) => ({ act: "add" as const, domain: pair.company.domain, url: actPageUrl(deps.config, "add", pair.added.id) })),
+        .map((pair): PoppyCompaniesData["waiting"][number] => ({ act: "add", domain: pair.company.domain, url: actPageUrl(deps.config, "add", pair.added.id) }))
+        .concat(signIns.map((signIn) => ({ act: "sign_in", domain: signIn.domain, url: actPageUrl(deps.config, "sign_in", signIn.id) }))),
       allowed: deps.config.companyAllowlist.filter((entry) => !holds(entry)),
     },
     companyText,

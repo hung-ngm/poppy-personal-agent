@@ -44,6 +44,30 @@ export type PoppySignInErrorCode =
   | "scope_unknown"
   | "company_unavailable";
 
+export type PoppySignInStatus = "pending" | "exchanging" | "completed" | "denied" | "expired";
+
+export type PoppySignInPage = {
+  id: string;
+  domain: string;
+  companyName: string | null;
+  scopes: string[];
+  status: PoppySignInStatus;
+  errorCode: string | null;
+  existingAccount: boolean;
+  accountLabel: string | null;
+  expiresAt: string;
+};
+
+export type PoppySignInStartAnswer =
+  | { authorizationUrl: string }
+  | { status: "completed" | "denied" | "expired" | "exchanging" };
+
+export type PoppySignInState = {
+  status: "pending" | "completed" | "denied" | "expired";
+  errorCode: string | null;
+  account: PoppyAccountSummary | null;
+};
+
 export type PoppyPark = { status: "park"; act: "sign_in"; signInId: string; url: string };
 
 export type PoppyInternalAnswer<T> = PoppyToolResult<T> | PoppyPark;
