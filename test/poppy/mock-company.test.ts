@@ -297,6 +297,7 @@ const TAMPERS: Record<ViolationId, Tamper> = {
   "extensions.changed_in_session": { run: (t) => sendTwice(t, {}, { extensions: "\"example.com/gift-wrap\";v=\"1\"" }) },
   "extensions.undeclared": { run: (t) => t.send("GET", EVENTS, { extensions: "\"operations\";v=\"3\"" }) },
   "discovery.poppy_header": { run: (t) => t.send("GET", "https://mock.test/.well-known/poppy.json", { session: false, version: "1.0" }) },
+  "api_document.poppy_header": { run: (t) => t.send("GET", "https://api.mock.test/openapi.json") },
   "secret.in_url": {
     run: async (t) => t.send("GET", `${EVENTS}?session=${await t.forger.sessionJwt("GET", EVENTS)}`),
   },

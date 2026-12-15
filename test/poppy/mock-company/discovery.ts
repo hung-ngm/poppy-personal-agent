@@ -8,6 +8,12 @@ export const UPLOAD_PATH = "/uploads/poppy.json";
 export const WELL_KNOWN_POPPY = "/.well-known/poppy.json";
 export const WELL_KNOWN_PRM = "/.well-known/oauth-protected-resource";
 const WELL_KNOWN_AS = "/.well-known/oauth-authorization-server";
+export const OPENAPI_PATH = "/openapi.json";
+
+export const DEFAULT_APIS = [
+  { type: "openapi", url: OPENAPI_PATH, description: "Shop API: search products, add them to the cart, read orders." },
+  { type: "mcp", url: "/mcp", description: "The same shop as an MCP server." },
+];
 
 export type MockHosts = {
   origin: string;
@@ -87,9 +93,7 @@ export function poppyDocument(knobs: MockKnobs, hosts: MockHosts, servedHost: st
         },
       ],
     },
-    ...(knobs.profile?.apis
-      ? { apis: knobs.profile.apis.map((api) => ({ ...api, url: `${hosts.scheme}//${hosts.api}${api.url}` })) }
-      : {}),
+    apis: (knobs.profile?.apis ?? DEFAULT_APIS).map((api) => ({ ...api, url: `${hosts.scheme}//${hosts.api}${api.url}` })),
     extensions: { "example.com/gift-wrap": [{ version: "1", endpoint: `${hosts.scheme}//${hosts.api}/gift-wrap` }] },
     unknown_field: { ignored: true },
   };

@@ -43,6 +43,12 @@ export type MockKnobs = {
   userRequested: boolean;
   closedByCompany: boolean;
   profile: MockProfile | null;
+  rateLimitOnce: boolean;
+  hangOnWrite: boolean;
+  dropGetOnce: boolean;
+  redirectProduct: boolean;
+  scopeChallenge: boolean;
+  signedUrl: boolean;
 };
 
 export const DEFAULT_KNOBS: MockKnobs = {
@@ -80,4 +86,10 @@ export const DEFAULT_KNOBS: MockKnobs = {
   userRequested: false,
   closedByCompany: false,
   profile: null,
+  rateLimitOnce: false,
+  hangOnWrite: false,
+  dropGetOnce: false,
+  redirectProduct: false,
+  scopeChallenge: false,
+  signedUrl: false,
 };
