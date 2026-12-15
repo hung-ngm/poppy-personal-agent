@@ -367,7 +367,7 @@ The names are in the README section "Shared engine exports". These are the ones 
 
 	Every other field is ignored (spec 1.0:327). Tokens go only to `token_endpoint`, `revocation_endpoint`, and the PAR endpoint from this metadata, and access tokens only to API hosts P5 already allows. Every endpoint is HTTPS, except on the loopback entry in local development (README, "Local development").
 
-- [ ] **Check.** `test/poppy/sign-in.test.ts` covers each refusal row with a Mock metadata variant, and a full Mock metadata yields every field.
+- [x] **Check.** `test/poppy/sign-in.test.ts` covers each refusal row with a Mock metadata variant, and a full Mock metadata yields every field.
 
 ### Step 4. OAuth client and client assertion
 
