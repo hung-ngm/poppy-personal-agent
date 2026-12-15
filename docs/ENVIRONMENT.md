@@ -146,7 +146,7 @@ Poppy makes the deployment a Personal Agent that Companies can identify. It is o
 | `POPPY_ROOT_KEY` | The ES256 root keys as a JWK Set, `{"keys":[...]}`. The first key signs. Every key is published. Add with `--sensitive`. | Production, local | Nuxt |
 | `POPPY_KEK` | 32 random bytes, standard base64. Encrypts stored keys and tokens. Add with `--sensitive`. | Production, local | Nuxt |
 | `POPPY_COMPANY_ALLOWLIST` | Comma-separated Company domains, matched exactly. A domain that redirects needs both names, such as `cliffside-retail.com,www.cliffside-retail.com`. | Production, local | Nuxt |
-| `POPPY_LIVE_SMOKE` | `1` lets the live smoke script contact Cliffside Retail. | Your shell only | scripts |
+| `POPPY_LIVE_SMOKE` | `1` lets the live smoke script run. Its default mode contacts Cliffside Retail; its `sign-in` mode talks only to the deployed app. | Your shell only | scripts |
 
 **Generate.** Pipe each secret straight into Vercel, so it never shows on screen. `vercel env add` reads the value from stdin. The script prints the key's `kid` to stderr. Record it, because it is public and the production check compares it.
 

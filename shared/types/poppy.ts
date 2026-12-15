@@ -66,6 +66,8 @@ export type PoppySignInState = {
   status: "pending" | "completed" | "denied" | "expired";
   errorCode: string | null;
   account: PoppyAccountSummary | null;
+  flow: { request: "par" | "plain"; proof: "DPoP" | "Bearer" } | null;
+  tokenType: "DPoP" | "Bearer" | null;
 };
 
 export type PoppyPark = { status: "park"; act: "sign_in"; signInId: string; url: string };

@@ -317,11 +317,18 @@ export async function readSignInForPage(deps: PoppyDeps, userId: string, signInI
 export async function readSignInState(deps: PoppyDeps, userId: string, signInId: string): Promise<PoppySignInState | null> {
   const owned = await ownedSignIn(deps, userId, signInId);
   if (!owned) return null;
-  const { signIn } = owned;
+  const { signIn, company } = owned;
   const [account] = signIn.status === "completed" && signIn.accountId !== null
     ? await deps.db.select().from(poppyAccounts).where(eq(poppyAccounts.id, signIn.accountId)).limit(1)
     : [];
-  return { status: signIn.status, errorCode: signIn.errorCode, account: account ? accountSummary(account) : null };
+  const meta = readSignInMetadata(company);
+  return {
+    status: signIn.status,
+    errorCode: signIn.errorCode,
+    account: account ? accountSummary(account) : null,
+    flow: "refused" in meta ? null : { request: meta.parEndpoint === null ? "plain" : "par", proof: meta.dpop ? "DPoP" : "Bearer" },
+    tokenType: account?.accessTokenType ?? null,
+  };
 }
 
 export async function startSignIn(deps: PoppyDeps, input: {

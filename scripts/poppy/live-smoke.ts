@@ -10,6 +10,8 @@ const MAX_READS = 40;
 const TEXT_LIMIT = 8_000;
 const PRINTED_TEXT = 500;
 const QUESTION = "Which product categories do you sell?";
+const SIGN_IN_POLL_MS = 2_000;
+const SIGN_IN_WAIT_MS = 10 * 60 * 1000;
 
 type CompanyText = { text: string };
 type Step = {
@@ -28,18 +30,24 @@ function fail(message: string): never {
   process.exit(1);
 }
 
-const { values } = parseArgs({
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
   options: {
-    origin: { type: "string" },
-    user: { type: "string" },
-    company: { type: "string", default: SMOKE_COMPANY },
-    preflight: { type: "boolean", default: false },
+    "origin": { type: "string" },
+    "user": { type: "string" },
+    "app-user": { type: "string" },
+    "company": { type: "string", default: SMOKE_COMPANY },
+    "scope": { type: "string", multiple: true },
+    "operation": { type: "string" },
+    "preflight": { type: "boolean", default: false },
   },
 });
 
+const mode = positionals[0] ?? "conversation";
+if (mode !== "conversation" && mode !== "sign-in") fail(`live-smoke has no mode ${mode}.`);
 const company = values.company.trim().toLowerCase();
 if (company === REFUSED_COMPANY) fail(`live-smoke never contacts ${REFUSED_COMPANY}.`);
-if (company !== SMOKE_COMPANY) fail(`live-smoke accepts only ${SMOKE_COMPANY}.`);
+if (mode === "conversation" && company !== SMOKE_COMPANY) fail(`live-smoke accepts only ${SMOKE_COMPANY}.`);
 
 async function preflight(): Promise<void> {
   let url = new URL(`https://${SMOKE_COMPANY}/.well-known/poppy.json`);
@@ -116,7 +124,83 @@ async function converse(origin: string, userId: string, secret: string): Promise
   console.log(`closed: ${String(committed?.result.data?.closed ?? result.data?.closed)}`);
 }
 
-if (values.preflight) {
+type SignInState = {
+  status: "pending" | "completed" | "denied" | "expired";
+  errorCode: string | null;
+  account: { id: string; scopes: string[] } | null;
+  flow: { request: "par" | "plain"; proof: "DPoP" | "Bearer" } | null;
+  tokenType: "DPoP" | "Bearer" | null;
+};
+type InternalAnswer = {
+  status: string;
+  code?: string;
+  signInId?: string;
+  url?: string;
+  data?: { httpStatus?: number };
+};
+
+async function signIn(origin: string, userId: string, secret: string, scopes: string[], operation: string): Promise<void> {
+  const startedAt = Date.now();
+  const eveSessionId = `live-smoke-session-${startedAt}`;
+  const internal = async <T>(path: string, body?: Record<string, unknown>): Promise<T> => {
+    const response = await fetch(`${origin}/api/internal/poppy/${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { "authorization": `Bearer ${secret}`, "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    if (!response.ok) fail(`${path.split("?")[0]} answered http ${response.status}`);
+    return await response.json() as T;
+  };
+  const readState = (signInId: string) =>
+    internal<SignInState>(`sign-ins/${encodeURIComponent(signInId)}?${new URLSearchParams({ userId })}`);
+
+  const opened = await internal<InternalAnswer>("sign-ins", {
+    userId,
+    eveSessionId,
+    callId: `live-smoke-sign-in-${startedAt}`,
+    company,
+    scopes,
+    account: "new",
+  });
+  if (opened.status !== "park" || !opened.signInId || !opened.url) fail(`sign-in ${opened.code ?? opened.status}`);
+  console.log(`sign-in page: ${opened.url}`);
+  let state = await readState(opened.signInId);
+  console.log(`path: ${state.flow?.request ?? "unknown"} ${state.flow?.proof ?? "unknown"}`);
+
+  const deadline = startedAt + SIGN_IN_WAIT_MS;
+  while (state.status === "pending" && Date.now() < deadline) {
+    await sleep(SIGN_IN_POLL_MS);
+    state = await readState(opened.signInId);
+  }
+  console.log(`sign-in ${state.status === "pending" ? "still pending" : state.status}`);
+  if (state.errorCode) console.log(`error: ${state.errorCode}`);
+  if (state.status !== "completed" || !state.account) process.exit(1);
+  console.log(`granted scopes: ${state.account.scopes.join(" ")}`);
+  console.log(`token type: ${state.tokenType ?? "unknown"}`);
+
+  const answer = await internal<InternalAnswer>("api/call", {
+    userId,
+    eveSessionId,
+    callId: `live-smoke-operation-${startedAt}`,
+    domain: company,
+    operation,
+    account: state.account.id,
+  });
+  if (answer.status === "ok") console.log(`operation http status: ${String(answer.data?.httpStatus)}`);
+  else console.log(`operation ${answer.status}${answer.code ? ` ${answer.code}` : ""}`);
+}
+
+if (mode === "sign-in") {
+  const userId = values["app-user"] ?? values.user;
+  const scopes = values.scope ?? [];
+  if (!values.origin || !userId || scopes.length === 0 || !values.operation) {
+    fail("usage: node scripts/poppy/live-smoke.ts sign-in --origin <identity origin> --company <domain> --app-user <app user id> --scope <scope> --operation <operationId>");
+  }
+  const secret = process.env.INTERNAL_API_SECRET;
+  if (!secret) fail("Set INTERNAL_API_SECRET to the identity origin deployment's value.");
+  await signIn(values.origin.replace(/\/+$/, ""), userId, secret, scopes, values.operation);
+}
+else if (values.preflight) {
   await preflight();
 }
 else {

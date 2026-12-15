@@ -175,6 +175,8 @@ describe("a completed sign-in", () => {
       status: "completed",
       errorCode: null,
       account: { id: account.id, label: "Personal", status: "signed_in", signedOutBy: null, scopes: ["orders:read", "orders:write"] },
+      flow: { request: "par", proof: "DPoP" },
+      tokenType: "DPoP",
     });
     expect((await readSignInForPage(k.deps, k.alice, id))?.status).toBe("completed");
   });
