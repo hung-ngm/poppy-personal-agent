@@ -21,7 +21,7 @@ export function compatible(a: string, b: string): boolean {
   return left.major > 0 || left.minor === right.minor;
 }
 
-function implementedFor(version: string): ImplementedVersion | undefined {
+export function implementedFor(version: string): ImplementedVersion | undefined {
   return IMPLEMENTED_VERSIONS.find((implemented) => compatible(version, implemented));
 }
 

@@ -1,9 +1,18 @@
-import type { CompanyRow } from "../../db/schema/poppy";
+import { eq } from "drizzle-orm";
+import { poppyCompanies } from "../../db/schema/poppy";
+import type { CompanyRow, SessionRow } from "../../db/schema/poppy";
 import { isAllowedDomain, isBlockedDomain } from "./config";
 import type { PoppyDeps } from "./deps";
 import type { HttpMethod, SafeAnswer } from "./fetch";
+import { randomToken } from "./ids";
+import { delegatedKeyFor } from "./keys";
+import { htuFor, signSessionJwt } from "./session-jwt";
+import { endSession, ensureSession } from "./sessions";
 import type { SessionScope } from "./sessions";
+import { implementedFor } from "./versions";
+import type { ImplementedVersion } from "./versions";
 import { writeWireRow } from "./wire-log";
+import type { WireRow } from "./wire-log";
 
 export type WireStep =
   | "poppy_json" | "supported_version" | "protected_resource" | "authorization_server"
@@ -141,52 +150,141 @@ function wireOutcome(answer: SafeAnswer) {
   }
 }
 
+type Rendered = NonNullable<ReturnType<typeof renderUrl>>;
+type WireFields = Pick<WireRow, "outcome" | "status" | "errorCode" | "attempt" | "durationMs">;
+type LiveSession = { target: SessionTarget; version: ImplementedVersion; row: SessionRow };
+
 function hostGate(deps: PoppyDeps, company: string, url: URL): "blocked" | "not_allowed" | null {
   if (isBlockedDomain(url.hostname) || isBlockedDomain(company)) return "blocked";
   if (!isAllowedDomain(deps.config, company) || !isAllowedDomain(deps.config, url.host)) return "not_allowed";
   return null;
 }
 
+function isSessionDestination(destinations: readonly string[], url: URL): boolean {
+  const requested = `${url.origin}${url.pathname}`;
+  return destinations.some((destination) => {
+    const listed = destination.replace(/\/+$/, "");
+    return requested === listed || requested.startsWith(`${listed}/`);
+  });
+}
+
+function usesAllowedScheme(deps: PoppyDeps, url: URL): boolean {
+  if (url.protocol === "https:") return true;
+  return url.protocol === "http:" && deps.config.loopbackEntry !== null && url.host === deps.config.loopbackEntry;
+}
+
+async function retryAfterUntil(deps: PoppyDeps, companyId: string): Promise<number | null> {
+  const [row] = await deps.db
+    .select({ until: poppyCompanies.retryAfterUntil })
+    .from(poppyCompanies)
+    .where(eq(poppyCompanies.id, companyId))
+    .limit(1);
+  return row?.until?.getTime() ?? null;
+}
+
+async function holdCompanyBack(deps: PoppyDeps, companyId: string, waitMs: number): Promise<void> {
+  await deps.db
+    .update(poppyCompanies)
+    .set({ retryAfterUntil: new Date(deps.now() + waitMs) })
+    .where(eq(poppyCompanies.id, companyId));
+}
+
+async function sessionHeaders(deps: PoppyDeps, request: CompanyRequest, session: LiveSession, url: URL): Promise<Record<string, string>> {
+  const { target, row } = session;
+  const key = await delegatedKeyFor(deps, { id: target.scope.addedCompanyId, userId: target.scope.userId, companyUserId: target.companyUserId });
+  const jwt = signSessionJwt(key, {
+    iss: deps.config.clientId,
+    aud: target.company.identifier,
+    sid: row.sid,
+    sub: target.companyUserId,
+    htm: request.method,
+    htu: htuFor(url),
+    iat: Math.floor(deps.now() / 1000),
+    jti: randomToken(),
+  });
+  return {
+    "Poppy-Session": jwt,
+    "Poppy-Version": row.poppyVersion,
+    ...(row.poppyExtensions === "" ? {} : { "Poppy-Extensions": row.poppyExtensions }),
+    ...(request.approval === undefined ? {} : { "Poppy-Approval": request.approval }),
+  };
+}
+
+async function openSession(
+  deps: PoppyDeps,
+  request: CompanyRequest & { target: SessionTarget },
+  url: URL,
+  refuse: (reason: string) => Promise<CompanyAnswer>,
+): Promise<LiveSession | CompanyAnswer> {
+  const { target } = request;
+  if (!isSessionDestination(target.company.metadata?.sessionDestinations ?? [], url)) return refuse("not_session_destination");
+  if (!usesAllowedScheme(deps, url)) return refuse("not_https");
+  const version = implementedFor(target.company.metadata?.documentVersion ?? "");
+  if (version === undefined) return refuse("no_compatible_version");
+
+  const until = await retryAfterUntil(deps, target.company.id);
+  if (until !== null && until > deps.now()) {
+    const waitMs = until - deps.now();
+    if (waitMs > LONGEST_RETRY_AFTER_WAIT_MS) return { type: "stopped", code: "rate_limited" };
+    await deps.sleep(waitMs);
+  }
+
+  const row = await ensureSession(deps, target.scope, version);
+  if (request.extensions !== undefined && request.extensions !== row.poppyExtensions) return { type: "stopped", code: "extensions_changed" };
+  return { target, version, row };
+}
+
 export async function companyRequest(deps: PoppyDeps, request: CompanyRequest): Promise<CompanyAnswer> {
-  if (request.target) return { type: "refused", reason: "session_destination_unsupported" };
-  if (request.approval !== undefined || request.extensions !== undefined) {
+  if (!request.target && (request.approval !== undefined || request.extensions !== undefined)) {
     throw new TypeError("a request without a Session carries no Poppy-* header");
   }
   const owned = Object.keys(request.headers ?? {}).find((name) => HEADERS_THE_ENGINE_OWNS.test(name));
   if (owned) throw new TypeError(`the engine sets the ${owned} header itself`);
 
-  const rendered = renderUrl(request.url);
+  const rendered: Rendered | undefined = renderUrl(request.url);
   if (!rendered) return { type: "refused", reason: "invalid_url" };
   const caps = capsFor(request);
-  const row = {
+  let session: LiveSession | undefined;
+  const log = (fields: WireFields) => writeWireRow(deps, {
     userId: request.userId,
     company: request.company,
-    sessionId: null,
+    sessionId: session?.row.id ?? null,
     step: request.step,
     method: request.method,
     origin: rendered.url.origin,
     path: rendered.pathTemplate,
+    ...fields,
+  });
+  const refuse = async (reason: string, attempt = 1): Promise<CompanyAnswer> => {
+    await log({ outcome: "refused", status: null, errorCode: reason, attempt, durationMs: 0 });
+    return { type: "refused", reason };
   };
 
+  const firstGate = hostGate(deps, request.company, rendered.url);
+  if (firstGate) return refuse(firstGate);
+  if (request.target) {
+    const opened = await openSession(deps, { ...request, target: request.target }, rendered.url, refuse);
+    if ("type" in opened) return opened;
+    session = opened;
+  }
+
   let resends = 0;
+  let restarted = false;
   for (let attempt = 1; ; attempt++) {
     const gate = hostGate(deps, request.company, rendered.url);
-    if (gate) {
-      await writeWireRow(deps, { ...row, outcome: "refused", status: null, errorCode: gate, attempt, durationMs: 0 });
-      return { type: "refused", reason: gate };
-    }
+    if (gate) return refuse(gate, attempt);
 
+    const headers = { ...request.headers, ...(session ? await sessionHeaders(deps, request, session, rendered.url) : {}) };
     const started = deps.now();
     const answer = await deps.fetch({
       method: request.method,
       url: new URL(rendered.url),
-      headers: { ...request.headers },
+      headers,
       body: request.body,
       timeoutMs: caps.timeoutMs,
       maxBytes: caps.maxBytes,
     });
-    const durationMs = Math.max(0, Math.round(deps.now() - started));
-    await writeWireRow(deps, { ...row, ...wireOutcome(answer), attempt, durationMs });
+    await log({ ...wireOutcome(answer), attempt, durationMs: Math.max(0, Math.round(deps.now() - started)) });
 
     const mayResend = request.resend === "safe" && resends < MAX_RESENDS;
     const resendAfter = async (ms: number) => {
@@ -202,14 +300,15 @@ export async function companyRequest(deps: PoppyDeps, request: CompanyRequest): 
       continue;
     }
 
-    const { status, headers } = answer;
-    const location = headers.get("location");
+    const { status, headers: answerHeaders } = answer;
+    const location = answerHeaders.get("location");
     if (status >= 300 && status < 400 && location !== null) return { type: "redirect", status, location };
 
-    const retryAfter = retryAfterMs(headers.get("retry-after"), deps.now());
+    const retryAfter = retryAfterMs(answerHeaders.get("retry-after"), deps.now());
     if (status === 429 || (status === 503 && retryAfter !== undefined)) {
-      if (request.resend === "never") return answer;
       const waitMs = retryAfter ?? RETRY_AFTER_DEFAULT_MS;
+      if (session) await holdCompanyBack(deps, session.target.company.id, waitMs);
+      if (request.resend === "never") return answer;
       if (!mayResend || waitMs > LONGEST_RETRY_AFTER_WAIT_MS) return { type: "stopped", code: "rate_limited" };
       await resendAfter(waitMs);
       continue;
@@ -217,6 +316,23 @@ export async function companyRequest(deps: PoppyDeps, request: CompanyRequest): 
     if (status >= 500 && mayResend) {
       await resendAfter(backoffMs(resends));
       continue;
+    }
+
+    if (session && status === 400) {
+      const code = companyErrorCode(answer.body);
+      if (code === "invalid_session") return { type: "stopped", code: "invalid_session" };
+      if (code === "version_unsupported") {
+        await endSession(deps, session.row.id, "version_unsupported");
+        await deps.db.update(poppyCompanies).set({ expiresAt: new Date(deps.now()) }).where(eq(poppyCompanies.id, session.target.company.id));
+        return { type: "stopped", code: "version_unsupported" };
+      }
+      if (code === "session_ended") {
+        await endSession(deps, session.row.id, "session_ended");
+        if (request.resend === "never" || restarted) return { type: "stopped", code: "session_ended" };
+        restarted = true;
+        session = { ...session, row: await ensureSession(deps, session.target.scope, session.version) };
+        continue;
+      }
     }
     return answer;
   }

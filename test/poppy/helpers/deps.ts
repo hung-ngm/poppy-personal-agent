@@ -5,7 +5,9 @@ import { createSafeFetch } from "../../../server/utils/poppy/fetch";
 import type { SafeFetch } from "../../../server/utils/poppy/fetch";
 import { parseRootKeys } from "../../../server/utils/poppy/root-key";
 import { createRootSigner } from "../../../server/utils/poppy/signer";
-import type { MockCompany, ResolveAgent } from "../mock-company";
+import { createMockCompany } from "../mock-company";
+import type { MockClock, MockCompany, ResolveAgent } from "../mock-company";
+import type { MockKnobs } from "../mock-company/knobs";
 import { createTestDb } from "./db";
 import { generateRootKey } from "./env";
 
@@ -61,4 +63,21 @@ export function mockFetch(mock: MockCompany, loopbackEntry: string | null = null
 export async function testDeps(mock: MockCompany, overrides: Partial<PoppyDeps> = {}): Promise<PoppyDeps> {
   const loopbackEntry = overrides.config?.loopbackEntry ?? null;
   return baseDeps({ fetch: mockFetch(mock, loopbackEntry), ...overrides });
+}
+
+export async function companyWithAgent(options: {
+  knobs?: Partial<MockKnobs>;
+  clock: MockClock;
+  overrides?: Partial<PoppyDeps>;
+}): Promise<{ mock: MockCompany; deps: PoppyDeps }> {
+  const agent: { deps?: PoppyDeps } = {};
+  const resolveAgent: ResolveAgent = async (clientId) => {
+    const { deps } = agent;
+    if (!deps || clientId !== deps.config.clientId) throw new Error(`no client metadata at ${clientId}`);
+    return { metadata: { client_id: deps.config.clientId, jwks_uri: deps.config.jwksUri }, jwks: await deps.signer.publicJwks() };
+  };
+  const mock = createMockCompany({ resolveAgent, knobs: options.knobs, clock: options.clock });
+  const deps = await testDeps(mock, { now: options.clock.now, sleep: options.clock.sleep, ...options.overrides });
+  agent.deps = deps;
+  return { mock, deps };
 }

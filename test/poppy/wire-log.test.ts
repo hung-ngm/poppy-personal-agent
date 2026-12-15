@@ -1,12 +1,25 @@
 import { desc, getTableColumns } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { poppyWireLog } from "../../server/db/schema/poppy";
+import { findAddedCompany } from "../../server/utils/poppy/added-companies";
 import { companyRequest } from "../../server/utils/poppy/engine";
+import type { CompanyRequest } from "../../server/utils/poppy/engine";
 import type { SafeFetch } from "../../server/utils/poppy/fetch";
 import { WIRE_LOG_KEPT_ROWS, writeWireRow } from "../../server/utils/poppy/wire-log";
 import type { WireRow } from "../../server/utils/poppy/wire-log";
-import { baseDeps } from "./helpers/deps";
-import { insertUser } from "./helpers/fixtures";
+import { expectNoViolations } from "./mock-company";
+import { fakeClock } from "./helpers/clock";
+import { baseDeps, companyWithAgent } from "./helpers/deps";
+import { withPoppyEnv } from "./helpers/env";
+import { insertUser, markAdded } from "./helpers/fixtures";
+import { collectSecrets, expectNothingLeaked } from "./helpers/leaks";
+
+let env: Awaited<ReturnType<typeof withPoppyEnv>>;
+
+beforeAll(async () => {
+  env = await withPoppyEnv();
+});
+afterAll(() => env.restore());
 
 function row(index: number, userId: string | null, company: string): WireRow {
   return {
@@ -87,5 +100,48 @@ describe("writeWireRow", () => {
     expect(rows.map((entry) => entry.errorCode)).toEqual(["reset", "request_id_conflict", null]);
     const haystack = JSON.stringify(rows);
     for (const secret of [...secrets, "QUERY_SECRET", "?"]) expect(haystack).not.toContain(secret);
+  });
+
+  it("holds no Session JWT, sid, jti, Company User ID, request id, cursor, conversation id, or message text after Session requests", async () => {
+    const { mock, deps } = await companyWithAgent({ knobs: { sessionEnded: "once" }, clock: fakeClock() });
+    const alice = await insertUser(deps.db, "alice");
+    await markAdded(deps, alice, "mock.test");
+    const found = (await findAddedCompany(deps, alice, "mock.test"))!;
+    const base = {
+      company: "mock.test",
+      userId: alice,
+      resend: "safe" as const,
+      target: { scope: { userId: alice, addedCompanyId: found.added.id, eveSessionId: "eve_session_1" }, company: found.company, companyUserId: found.added.companyUserId! },
+    };
+    const endpoint = "https://api.mock.test/poppy/conversations";
+    const send = (request: Omit<CompanyRequest, keyof typeof base>) => companyRequest(deps, { ...base, ...request });
+    const started = await send({
+      step: "conversation_start",
+      method: "POST",
+      url: { base: endpoint },
+      body: JSON.stringify({ id: "msg_STARTREQUEST0123456789", message: { author: { type: "agent" }, text: "A private question about my order" } }),
+    });
+    const conversation = started.type === "answered" ? JSON.parse(started.body).conversation_id as string : "";
+    const read = await send({ step: "conversation_events", method: "GET", url: { base: endpoint, path: "/{conversation}/events", params: { conversation } } });
+    const cursor = read.type === "answered" ? JSON.parse(read.body).cursor as string : "";
+    await send({ step: "conversation_events", method: "GET", url: { base: endpoint, path: "/{conversation}/events", params: { conversation }, query: { cursor, wait: "0" } } });
+    await send({ step: "conversation_close", method: "POST", url: { base: endpoint, path: "/{conversation}/close", params: { conversation } }, body: JSON.stringify({ id: "cls_CLOSEREQUEST0123456789" }) });
+    expectNoViolations(mock);
+
+    const secrets = await collectSecrets(deps, mock);
+    const sessionRequests = mock.requests.filter((request) => request.headers["poppy-session"]);
+    expect(sessionRequests).toHaveLength(5);
+    expect(secrets).toEqual(expect.arrayContaining([
+      sessionRequests[0]!.headers["poppy-session"],
+      found.added.companyUserId,
+      conversation,
+      cursor,
+      "msg_STARTREQUEST0123456789",
+      "A private question about my order",
+    ]));
+    const rows = await deps.db.select().from(poppyWireLog);
+    expect(rows.filter((entry) => entry.sessionId !== null)).toHaveLength(5);
+    expectNothingLeaked(JSON.stringify(rows), secrets);
+    expect(JSON.stringify(rows)).not.toContain("?");
   });
 });
