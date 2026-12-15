@@ -142,6 +142,7 @@ describe("the Mock Company's OpenAPI document", () => {
       { id: "getProduct", method: "GET", path: "/products/{id}", server: shop, signedIn: false, unsupported: null, params: ["path:id*"] },
       { id: "addToCart", method: "POST", path: "/cart/items", server: shop, signedIn: false, unsupported: null, params: [] },
       { id: "listOrders", method: "GET", path: "/orders", server: shop, signedIn: true, unsupported: null, params: [] },
+      { id: "addOrderNote", method: "POST", path: "/orders/{id}/note", server: shop, signedIn: true, unsupported: null, params: ["path:id*"] },
       { id: "postReview", method: "POST", path: "/reviews", server: shop, signedIn: false, unsupported: "remote_ref", params: [] },
       {
         id: "exportConversations",
@@ -189,7 +190,7 @@ describe("the Mock Company's OpenAPI document", () => {
     const { deps, alice, company, documentFetches } = await mockSetup();
     const results = await Promise.all(Array.from({ length: 10 }, () => loadApiIndex(deps, company, alice)));
     expect(documentFetches()).toHaveLength(1);
-    for (const result of results) expect(indexOf(result).operations).toHaveLength(9);
+    for (const result of results) expect(indexOf(result).operations).toHaveLength(10);
   });
 
   it("answers no_openapi when the Company lists only other API types", async () => {

@@ -66,6 +66,20 @@ export function mockHosts(origin: string): MockHosts {
   };
 }
 
+export const MOCK_SCOPES = ["orders:read", "orders:write"] as const;
+
+export type AuthEndpoints = { authorization: string; token: string; revocation: string; par: string };
+
+export function authEndpoints(hosts: MockHosts): AuthEndpoints {
+  const base = hosts.issuer.replace(/\/+$/, "");
+  return {
+    authorization: `${base}/oauth/authorize`,
+    token: `${base}/oauth/token`,
+    revocation: `${base}/oauth/revoke`,
+    par: `${base}/oauth/par`,
+  };
+}
+
 export function json(status: number, value: unknown, headers: Record<string, string> = {}): MockResponse {
   return { kind: "answer", status, headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(value) };
 }
@@ -82,7 +96,7 @@ export function poppyDocument(knobs: MockKnobs, hosts: MockHosts, servedHost: st
     protocol_version,
     ...(supported_versions ? { supported_versions } : {}),
     organization: { name: knobs.profile?.organizationName ?? MOCK_COMPANY_NAME, domain: knobs.domainMismatch ? "elsewhere.test" : servedHost },
-    ...(knobs.issuer ? { auth: { issuer: hosts.issuer } } : {}),
+    ...(knobs.issuer ? { auth: { issuer: hosts.issuer, ...(knobs.authDisabled ? { disabled: true } : {}) } } : {}),
     agent: {
       protocols: [
         { type: "a2a", endpoint: `${hosts.scheme}//${hosts.api}/a2a`, description: knobs.profile?.protocolDescriptions?.a2a ?? "Another protocol" },
@@ -116,16 +130,28 @@ function protectedResource(knobs: MockKnobs, hosts: MockHosts, servedHost: strin
   return json(200, {
     resource: `${hosts.scheme}//${servedHost}`,
     authorization_servers: knobs.issuer ? [hosts.issuer] : [],
+    scopes_supported: [...MOCK_SCOPES],
   });
 }
 
 function issuerMetadata(knobs: MockKnobs, hosts: MockHosts): MockResponse {
   const listed = [...new Set([hosts.company, hosts.www])].map((host) => `${hosts.scheme}//${host}`);
+  const endpoints = authEndpoints(hosts);
+  const grants = knobs.authorizationCodeGrant ? ["authorization_code", "refresh_token"] : ["refresh_token"];
   return json(200, {
     issuer: hosts.issuer,
-    token_endpoint: `${hosts.issuer}/oauth/token`,
-    revocation_endpoint: `${hosts.issuer}/oauth/revoke`,
-    grant_types_supported: ["refresh_token"],
+    authorization_endpoint: endpoints.authorization,
+    token_endpoint: endpoints.token,
+    revocation_endpoint: endpoints.revocation,
+    ...(knobs.par === "off" ? {} : { pushed_authorization_request_endpoint: endpoints.par }),
+    ...(knobs.par === "required" ? { require_pushed_authorization_requests: true } : {}),
+    ...(knobs.dpop === "off" ? {} : { dpop_signing_alg_values_supported: ["ES256"] }),
+    grant_types_supported: grants,
+    response_types_supported: ["code"],
+    code_challenge_methods_supported: ["S256"],
+    token_endpoint_auth_methods_supported: ["private_key_jwt"],
+    token_endpoint_auth_signing_alg_values_supported: ["ES256"],
+    scopes_supported: [...MOCK_SCOPES],
     protected_resources: knobs.issuerNotListing ? ["https://elsewhere.test"] : listed,
   });
 }

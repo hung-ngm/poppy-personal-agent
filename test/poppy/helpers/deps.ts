@@ -35,6 +35,18 @@ export function testConfig(overrides: Partial<PoppyConfig> = {}): PoppyConfig {
   };
 }
 
+export const TEST_CLIENT_NAME = "Test Agent";
+
+export function testClientMetadata(config: PoppyConfig) {
+  return {
+    client_id: config.clientId,
+    client_name: TEST_CLIENT_NAME,
+    jwks_uri: config.jwksUri,
+    redirect_uris: [config.redirectUri],
+    token_endpoint_auth_method: "private_key_jwt",
+  };
+}
+
 const unreachable: SafeFetch = async () => ({ type: "never_sent", reason: "connect" });
 
 export async function baseDeps(overrides: Partial<PoppyDeps> = {}): Promise<PoppyDeps> {
@@ -74,7 +86,7 @@ export async function companyWithAgent(options: {
   const resolveAgent: ResolveAgent = async (clientId) => {
     const { deps } = agent;
     if (!deps || clientId !== deps.config.clientId) throw new Error(`no client metadata at ${clientId}`);
-    return { metadata: { client_id: deps.config.clientId, jwks_uri: deps.config.jwksUri }, jwks: await deps.signer.publicJwks() };
+    return { metadata: testClientMetadata(deps.config), jwks: await deps.signer.publicJwks() };
   };
   const mock = createMockCompany({ resolveAgent, knobs: options.knobs, clock: options.clock });
   const deps = await testDeps(mock, { now: options.clock.now, sleep: options.clock.sleep, ...options.overrides });

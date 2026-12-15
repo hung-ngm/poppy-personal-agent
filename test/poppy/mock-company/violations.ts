@@ -1,4 +1,4 @@
-export const VIOLATIONS = {
+export const SESSION_VIOLATIONS = {
   "session.header_missing": { rule: "A request to a Session destination has no Poppy-Session.", source: "spec 1.0:1195-1196" },
   "session.typ": { rule: "The Session JWT typ is not poppy-session+jwt.", source: "spec 1.0:930-952" },
   "session.alg": { rule: "The Session JWT alg is not ES256.", source: "spec 1.0:930-952" },
@@ -51,8 +51,39 @@ export const VIOLATIONS = {
   "close.while_working": { rule: "A close arrives while working is true.", source: "spec 1.0:2150-2158" },
 } as const satisfies Record<string, { rule: string; source: string }>;
 
+export const AUTH_VIOLATIONS = {
+  "client_assertion.invalid": { rule: "The client assertion is missing, unsigned by a key from jwks_uri, or has the wrong iss, sub or assertion type.", source: "spec 1.0:498-506" },
+  "client_assertion.aud": { rule: "The client assertion aud is not the issuer as one string.", source: "spec 1.0:498-506" },
+  "client_assertion.lifetime": { rule: "The client assertion lacks iat or exp, or exp is more than 300 seconds after iat.", source: "spec 1.0:507-510" },
+  "client_assertion.jti_reused": { rule: "A client assertion jti arrives twice.", source: "spec 1.0:507-510, 05-print-with-poppy.md:222-223" },
+  "dpop.invalid": { rule: "A DPoP proof has the wrong typ, alg, signature, htm, htu or iat.", source: "RFC 9449 §4.3" },
+  "dpop.jti_reused": { rule: "A DPoP proof jti arrives twice.", source: "RFC 9449 §11.1" },
+  "dpop.ath": { rule: "A DPoP proof sent with an access token lacks ath or carries the wrong one.", source: "RFC 9449 §4.3" },
+  "authorize.pkce": { rule: "The authorization request lacks code_challenge or uses a method other than S256.", source: "spec 1.0:526-533" },
+  "authorize.prompt_missing": { rule: "The authorization request lacks prompt=consent.", source: "spec 1.0:556-562" },
+  "authorize.redirect_uri": { rule: "The redirect_uri is not the one the client metadata registers.", source: "spec 1.0:548-550" },
+  "authorize.par_required": { rule: "The authorization endpoint is opened without request_uri while PAR is required.", source: "spec 1.0:564-569" },
+  "authorize.scope_missing": { rule: "The authorization request has no scope.", source: "spec 1.0:768-774" },
+  "token.redirect_uri": { rule: "The code exchange carries another redirect_uri than the authorization request.", source: "RFC 6749 §4.1.3" },
+  "token.pkce_mismatch": { rule: "The code_verifier does not match the code_challenge.", source: "RFC 7636 §4.6" },
+  "code.replayed": { rule: "An authorization code arrives a second time.", source: "05-print-with-poppy.md:443" },
+  "refresh.reused": { rule: "A refresh token that a rotation replaced arrives again.", source: "spec 1.0:634-642" },
+  "refresh.key_changed": { rule: "A refresh carries a proof from another key than the lineage's.", source: "spec 1.0:649-660" },
+  "revoke.dpop_proof": { rule: "A revocation request carries a DPoP proof.", source: "04-pda.md:425" },
+  "revoke.hint": { rule: "A revocation request lacks token_type_hint=refresh_token.", source: "spec 1.0:717-721" },
+  "resource.scheme": { rule: "The Authorization scheme does not follow the token's binding.", source: "spec 1.0:662-666" },
+  "session.ath": { rule: "A Session JWT on a request with an access token lacks ath or carries the wrong one.", source: "spec 1.0:676, 947-948" },
+  "session.two_accounts": { rule: "One Session carries the tokens of two accounts.", source: "spec 1.0:1142-1145" },
+} as const satisfies Record<string, { rule: string; source: string }>;
+
+export const VIOLATIONS = { ...SESSION_VIOLATIONS, ...AUTH_VIOLATIONS };
+
 export type ViolationId = keyof typeof VIOLATIONS;
 
 export const VIOLATION_IDS = Object.keys(VIOLATIONS) as ViolationId[];
+
+export const SESSION_VIOLATION_IDS = Object.keys(SESSION_VIOLATIONS) as ViolationId[];
+
+export const AUTH_VIOLATION_IDS = Object.keys(AUTH_VIOLATIONS) as ViolationId[];
 
 export type Violation = { id: ViolationId; request: number; detail: string };

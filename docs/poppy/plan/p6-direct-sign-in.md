@@ -269,7 +269,7 @@ The names are in the README section "Shared engine exports". These are the ones 
 
 5. Run `pnpm db:generate`, read the migration, then run `pnpm db:migrate` against a development database.
 
-- [ ] **Check.** The migration creates `poppy_sign_ins` and `poppy_accounts` and changes nothing else outside `poppy_keys` and `poppy_sessions`. In `test/poppy/sign-in.test.ts`, removing a `user` row removes that app user's sign-in attempts, accounts, and DPoP keys.
+- [x] **Check.** The migration creates `poppy_sign_ins` and `poppy_accounts` and changes nothing else outside `poppy_keys` and `poppy_sessions`. In `test/poppy/sign-in.test.ts`, removing a `user` row removes that app user's sign-in attempts, accounts, and DPoP keys.
 
 ### Step 2. Mock Company authorization server
 
@@ -331,7 +331,7 @@ The names are in the README section "Shared engine exports". These are the ones 
 	| `missing_prompt_consent` | A proxy in the harness strips `prompt=consent` from the request. The Mock redirects with `error=invalid_request`. | Settle `denied` with `invalid_request`. Without the break, every request carries `prompt=consent`. | `sign-in.test.ts` |
 	| `redirect_uri_mismatch` | The Mock registers a different `redirect_uri` for the client. It shows an error page and never redirects. | The sign-in attempt stays pending and then expires. Without the break, PAR, the URL, and the token request all carry the exact registered URI. | `sign-in.test.ts` |
 
-- [ ] **Check.** `pnpm test test/poppy/mock-company` passes the Mock's own tests. Each break, turned on against a hand-built request, produces its violation or its error.
+- [x] **Check.** `pnpm test test/poppy/mock-company` passes the Mock's own tests. Each break, turned on against a hand-built request, produces its violation or its error.
 
 ### Step 3. Sign-in metadata
 
