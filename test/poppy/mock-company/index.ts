@@ -1,12 +1,19 @@
 import { TransportFailure } from "../../../server/utils/poppy/fetch";
 import type { LookupAll, Transport, TransportInit } from "../../../server/utils/poppy/fetch";
-import { DEFAULT_ORIGIN, discoveryResponse, mockHosts, OTHER_COMPANY_HOSTS } from "./discovery";
+import { createConversations } from "./conversations";
+import type { MockAgentScript, MockConversation } from "./conversations";
+import { DEFAULT_ORIGIN, discoveryResponse, json, mockHosts, OTHER_COMPANY_HOSTS, poppyDocument } from "./discovery";
 import type { MockHosts, MockResponse } from "./discovery";
+import { serveMockCompany } from "./http";
 import { DEFAULT_KNOBS } from "./knobs";
 import type { MockKnobs } from "./knobs";
+import { createSessionVerifier } from "./session";
+import type { Inbound, ResolveAgent } from "./session";
 import type { Violation, ViolationId } from "./violations";
 
-export type ResolveAgent = (clientId: string) => Promise<{ metadata: unknown; jwks: unknown }>;
+export type { ResolveAgent } from "./session";
+
+export type MockClock = { now(): number; sleep(ms: number): Promise<void> };
 
 export type RecordedRequest = {
   method: string;
@@ -16,6 +23,8 @@ export type RecordedRequest = {
   query: string;
   headers: Record<string, string>;
   body: string | undefined;
+  bodyBytes: Uint8Array | undefined;
+  status: number | null;
 };
 
 export type MockCompany = {
@@ -26,11 +35,22 @@ export type MockCompany = {
   requests: RecordedRequest[];
   violations: Violation[];
   knobs: MockKnobs;
+  agent: MockAgentScript;
+  conversations: ReadonlyMap<string, MockConversation>;
+  identifier(): string;
   resolveAgent: ResolveAgent;
+  serve(options: { port: number }): Promise<{ origin: string; close(): Promise<void> }>;
 };
 
 export const INTERNAL_ADDRESS = "10.0.0.5";
 const TEST_NET_PREFIX = "203.0.113.";
+const JWT_IN_TEXT = /eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/;
+const REDIRECTED_EVENTS_PATH = "/poppy/moved/events";
+
+const realClock: MockClock = {
+  now: Date.now,
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+};
 
 function testHosts(hosts: MockHosts): string[] {
   return [...new Set([hosts.company, hosts.www, hosts.api, hosts.cdn, hosts.auth, ...OTHER_COMPANY_HOSTS].map((host) => host.split(":")[0]!))];
@@ -40,9 +60,9 @@ function lowercaseHeaders(headers: Record<string, string>): Record<string, strin
   return Object.fromEntries(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]));
 }
 
-function bodyText(body: TransportInit["body"]): string | undefined {
+function bodyBytes(body: TransportInit["body"]): Uint8Array | undefined {
   if (body === undefined) return undefined;
-  return typeof body === "string" ? body : new TextDecoder().decode(body);
+  return typeof body === "string" ? new TextEncoder().encode(body) : new Uint8Array(body);
 }
 
 function streamOf(text: string): AsyncIterable<Uint8Array> {
@@ -55,13 +75,20 @@ export function createMockCompany(options: {
   resolveAgent: ResolveAgent;
   knobs?: Partial<MockKnobs>;
   origin?: string;
+  clock?: MockClock;
 }): MockCompany {
   const origin = options.origin ?? DEFAULT_ORIGIN;
   const hosts = mockHosts(origin);
   const knobs: MockKnobs = { ...DEFAULT_KNOBS, ...options.knobs };
+  const clock = options.clock ?? realClock;
   const requests: RecordedRequest[] = [];
   const violations: Violation[] = [];
+  const agent: MockAgentScript = [];
   const knownHosts = testHosts(hosts);
+  const redirectTargets = new Set<string>();
+  let retryAfterUntil = 0;
+  let rateLimitUsed = false;
+  let serviceUnavailableAnswers = 0;
 
   const lookup: LookupAll = async (host) => {
     if (host === "internal.test") return [INTERNAL_ADDRESS];
@@ -75,18 +102,81 @@ export function createMockCompany(options: {
     violations.push({ id, request, detail });
   };
 
-  const respond = (url: URL, recorded: RecordedRequest, index: number): MockResponse => {
+  const companyHost = () => (knobs.redirectApexToWww ? hosts.www : hosts.company);
+  const identifier = () => (knobs.issuer ? hosts.issuer : `${hosts.scheme}//${companyHost()}`);
+  const listedExtensions = () => {
+    const extensions = poppyDocument(knobs, hosts, companyHost()).extensions;
+    return typeof extensions === "object" && extensions !== null ? Object.keys(extensions) : [];
+  };
+
+  const sessions = createSessionVerifier({ knobs, now: clock.now, resolveAgent: options.resolveAgent, identifier, listedExtensions, violate });
+  const conversations = createConversations({ knobs, now: clock.now, sleep: clock.sleep, endpoint: hosts.conversationEndpoint, agent, violate });
+
+  const isSessionDestination = (url: URL) => {
+    const endpoint = hosts.conversationEndpoint.replace(/\/+$/, "");
+    const href = `${url.origin}${url.pathname}`;
+    return href === endpoint || href.startsWith(`${endpoint}/`);
+  };
+
+  const retryAfter = (seconds: number, status: 429 | 503) =>
+    json(status, { error: status === 429 ? "rate_limited" : "unavailable" }, { "retry-after": String(seconds) });
+
+  function checkUrlForSecrets(inbound: Inbound) {
+    const values = [...inbound.url.searchParams.values()];
+    const leaked = JWT_IN_TEXT.test(decodeURIComponent(inbound.url.search))
+      || values.some((value) => conversations.seenRequestIds.has(value));
+    if (leaked) violate("secret.in_url", inbound.index, `${inbound.url.pathname} carries a secret in its query`);
+  }
+
+  async function respond(inbound: Inbound): Promise<MockResponse> {
+    const { url, headers } = inbound;
+    checkUrlForSecrets(inbound);
     const discovery = discoveryResponse(knobs, hosts, url);
     if (discovery) {
-      const poppyHeaders = Object.keys(recorded.headers).filter((name) => name.startsWith("poppy-"));
-      if (poppyHeaders.length > 0) violate("discovery.poppy_header", index, `${url.pathname} carried ${poppyHeaders.join(", ")}`);
+      const poppyHeaders = Object.keys(headers).filter((name) => name.startsWith("poppy-"));
+      if (poppyHeaders.length > 0) violate("discovery.poppy_header", inbound.index, `${url.pathname} carried ${poppyHeaders.join(", ")}`);
       return discovery;
     }
-    return { kind: "answer", status: 404, headers: { "content-type": "application/json" }, body: "{\"error\":\"not_found\"}" };
-  };
+
+    if (!isSessionDestination(url)) {
+      if (headers["poppy-session"] !== undefined) {
+        const redirected = redirectTargets.has(`${url.origin}${url.pathname}`);
+        violate(redirected ? "session.after_redirect" : "session.to_other_destination", inbound.index, `${url.host}${url.pathname} received a Session header`);
+      }
+      return url.host === hosts.cdn ? json(200, { file: "static" }) : json(404, { error: "not_found" });
+    }
+
+    const nowMs = clock.now();
+    if (nowMs < retryAfterUntil) {
+      violate("retry_after.ignored", inbound.index, `arrived ${retryAfterUntil - nowMs} ms before Retry-After`);
+      return retryAfter(Math.ceil((retryAfterUntil - nowMs) / 1_000), 429);
+    }
+    if (knobs.rateLimit !== null && !rateLimitUsed) {
+      rateLimitUsed = true;
+      retryAfterUntil = nowMs + knobs.rateLimit * 1_000;
+      return retryAfter(knobs.rateLimit, 429);
+    }
+    if (knobs.serviceUnavailable && serviceUnavailableAnswers < knobs.serviceUnavailable.times) {
+      serviceUnavailableAnswers++;
+      const seconds = knobs.serviceUnavailable.retryAfter;
+      if (seconds === null) return json(503, { error: "unavailable" });
+      retryAfterUntil = nowMs + seconds * 1_000;
+      return retryAfter(seconds, 503);
+    }
+
+    const verified = await sessions.verify(inbound);
+    if (!verified.ok) return verified.response;
+    if (knobs.redirectFromEndpoint && inbound.method === "GET" && url.pathname.endsWith("/events")) {
+      const location = `${hosts.scheme}//${hosts.cdn}${REDIRECTED_EVENTS_PATH}`;
+      redirectTargets.add(location);
+      return { kind: "answer", status: 307, headers: { location }, body: "" };
+    }
+    return conversations.handle(inbound, verified.session);
+  }
 
   const transport: Transport = async (url, init) => {
     init.onConnect();
+    const bytes = bodyBytes(init.body);
     const recorded: RecordedRequest = {
       method: init.method,
       url: url.href,
@@ -94,15 +184,33 @@ export function createMockCompany(options: {
       path: url.pathname,
       query: url.search,
       headers: lowercaseHeaders(init.headers),
-      body: bodyText(init.body),
+      body: bytes && new TextDecoder().decode(bytes),
+      bodyBytes: bytes,
+      status: null,
     };
     const index = requests.push(recorded) - 1;
-    const response = respond(url, recorded, index);
+    const response = await respond({ index, method: recorded.method, url, headers: recorded.headers, body: recorded.body });
     if (response.kind === "timeout") throw new TransportFailure("timeout");
+    if (response.kind === "reset") throw new TransportFailure("reset");
+    recorded.status = response.status;
     return { status: response.status, headers: new Headers(response.headers), body: streamOf(response.body) };
   };
 
-  return { origin, hosts, transport, lookup, requests, violations, knobs, resolveAgent: options.resolveAgent };
+  const mock: MockCompany = {
+    origin,
+    hosts,
+    transport,
+    lookup,
+    requests,
+    violations,
+    knobs,
+    agent,
+    conversations: conversations.conversations,
+    identifier,
+    resolveAgent: options.resolveAgent,
+    serve: (serveOptions) => serveMockCompany(mock, serveOptions),
+  };
+  return mock;
 }
 
 function describeViolations(violations: readonly Violation[]): string {

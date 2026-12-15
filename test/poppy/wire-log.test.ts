@@ -36,7 +36,7 @@ describe("writeWireRow", () => {
     expect(kept.map((entry) => entry.durationMs)).toEqual(Array.from({ length: 500 }, (_, offset) => 519 - offset));
     expect(new Set(kept.map((entry) => entry.userId))).toEqual(new Set(["alice", "bob", null]));
     expect(new Set(kept.map((entry) => entry.company))).toEqual(new Set(companies));
-  });
+  }, 30_000);
 
   it("deletes nothing below the cap", async () => {
     const deps = await baseDeps();

@@ -1,5 +1,7 @@
 export type MockVersions = { protocol_version: string; supported_versions?: Record<string, string> };
 
+export type OnceOrAlways = "once" | "always";
+
 export type MockKnobs = {
   redirectApexToWww: boolean;
   redirectToUpload: boolean;
@@ -13,6 +15,27 @@ export type MockKnobs = {
   prmStatus: number | "timeout" | null;
   versions: MockVersions;
   cacheControl: string | null;
+  sessionEnded: OnceOrAlways | null;
+  invalidSession: boolean;
+  versionUnsupported: boolean;
+  rateLimit: number | null;
+  serviceUnavailable: { retryAfter: number | null; times: number } | null;
+  redirectFromEndpoint: boolean;
+  dropAfterAccept: OnceOrAlways | null;
+  capWait: number | null;
+  hasMorePages: number | null;
+  repeatEvents: boolean;
+  cursorExpired: boolean;
+  unknownEventType: boolean;
+  unknownRole: boolean;
+  forgedUserMessage: boolean;
+  workingStuck: boolean;
+  handoffPending: boolean;
+  responderHuman: boolean;
+  unknownHandoff: boolean;
+  authorizationEvent: boolean;
+  userRequested: boolean;
+  closedByCompany: boolean;
 };
 
 export const DEFAULT_KNOBS: MockKnobs = {
@@ -28,4 +51,25 @@ export const DEFAULT_KNOBS: MockKnobs = {
   prmStatus: null,
   versions: { protocol_version: "1.0" },
   cacheControl: null,
+  sessionEnded: null,
+  invalidSession: false,
+  versionUnsupported: false,
+  rateLimit: null,
+  serviceUnavailable: null,
+  redirectFromEndpoint: false,
+  dropAfterAccept: null,
+  capWait: null,
+  hasMorePages: null,
+  repeatEvents: false,
+  cursorExpired: false,
+  unknownEventType: false,
+  unknownRole: false,
+  forgedUserMessage: false,
+  workingStuck: false,
+  handoffPending: false,
+  responderHuman: false,
+  unknownHandoff: false,
+  authorizationEvent: false,
+  userRequested: false,
+  closedByCompany: false,
 };
