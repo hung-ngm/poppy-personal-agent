@@ -1,13 +1,13 @@
 # P1. Prototype the wake path
 
-Back to the [plan](README.md). Decision under test is [ADR 0006](../../adr/0006-waits-as-eve-interactive-authorizations.md). Research behind it is [07-wake-paths.md](../../../refs/_research/07-wake-paths.md).
+Back to the [plan](README.md). Decision under test is [ADR 0006](../../adr/0006-waits-as-eve-interactive-authorizations.md). Research behind it is [07-wake-paths.md](../../../repos/_research/07-wake-paths.md).
 
 Source shorthand used below.
 
-- `spec 1.0:N` is line N of `refs/personal-agent-protocol/content/versions/1.0/spec.mdx`.
+- `spec 1.0:N` is line N of `repos/personal-agent-protocol/content/versions/1.0/spec.mdx`.
 - `eve:<path>:N` is line N of `node_modules/eve/docs/<path>` (eve 1.2.0).
 - `eve-src:<path> symbol` is a minified file under `node_modules/eve/dist/src/`, cited by symbol.
-- `07:N` is line N of `refs/_research/07-wake-paths.md`. `0006:N` is line N of ADR 0006. A README source names the README section in quotes, because the README's line numbers move.
+- `07:N` is line N of `repos/_research/07-wake-paths.md`. `0006:N` is line N of ADR 0006. A README source names the README section in quotes, because the README's line numbers move.
 - Labels follow the research note. **Verified** means read in a source. **Inferred** means it follows from verified facts but has not run. **Guess** means no direct evidence.
 
 ## Goal
@@ -22,9 +22,9 @@ Find out with throwaway code whether an Eve tool call can park on an Eve interac
 
 ## Files
 
-P1 has one branch and one commit on `main`. The prototype branch is never merged. It is the one exception to the plan's rule of commits straight to `main` (README, "How work lands"). The result commit is documentation only.
+P1 has two branches. The prototype branch is never merged. It is the one exception to the plan's rule that every branch lands as a pull request (README, "How work lands"). The result lands as a pull request with documentation only.
 
-**Prototype branch `p1/wake-path-prototype`.** Delete it after the result commit is on `main`.
+**Prototype branch `p1/wake-path-prototype`.** Delete it after the result pull request is merged.
 
 | Action | Path | Purpose |
 |---|---|---|
@@ -42,7 +42,7 @@ P1 has one branch and one commit on `main`. The prototype branch is never merged
 | create | `test/poppy/prototype/decide-gate.test.ts` | Unit table for `decideGate`. |
 | edit | `package.json`, `pnpm-lock.yaml` | Adds `vitest` as a dev dependency on this branch only. P2 adds it for real. |
 
-**Result commit, straight to `main`.**
+**Result pull request.**
 
 | Action | Path | Purpose |
 |---|---|---|

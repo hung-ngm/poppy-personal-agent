@@ -126,7 +126,7 @@ Before P3, the deployment has an identity and talks to no Company. After P3, the
 
 ## Build instructions
 
-Land P3 in three parts in this order, as small commits straight to `main` (README, "How work lands"). Run the README production check after the last commit of each part. Each part keeps the id P3 with a letter, and P4 to P8 keep their names.
+Land P3 in three parts in this order, one pull request each (README, "How work lands"). Run the README production check after each part is merged. Each part keeps the id P3 with a letter, and P4 to P8 keep their names.
 
 - **P3a.** Types, tables, safe fetcher, Wire log, discovery, and the discovery half of the Mock Company.
 - **P3b.** Company User IDs, delegated keys, Session JWTs, Sessions, the protocol half of `companyRequest`, and the Mock Company's Session checks and tamper catalogue.
@@ -522,7 +522,7 @@ Engine modules never use Nuxt auto-imports and never import `@nuxthub/db`. Every
 
 	**Check.** `test/poppy/engine.test.ts` has a passing "discovery request" block. It asserts that a discovery request carries no `Poppy-*` header and that each attempt writes one row.
 
-8. **Mock Company, discovery half.** Create `test/poppy/mock-company/{index,knobs,violations,discovery}.ts`. Port the ideas from the validator's `test/fake-company.ts` and from pda's mock Company (04-pda.md:3045, 3108). Import nothing from `refs/`.
+8. **Mock Company, discovery half.** Create `test/poppy/mock-company/{index,knobs,violations,discovery}.ts`. Port the ideas from the validator's `test/fake-company.ts` and from pda's mock Company (04-pda.md:3045, 3108). Import nothing from `repos/`.
 
 	```ts
 	export type MockCompany = {

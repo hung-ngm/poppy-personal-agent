@@ -69,7 +69,7 @@ Before P4, a Company is `added` only when a test fixture says so. After P4, the 
 
 ## Protocol rules
 
-Line numbers refer to `refs/personal-agent-protocol/content/versions/1.0/spec.mdx` (spec 1.0) and `guides.mdx` in the same folder (guides 1.0). Research notes are under `refs/_research/`. Eve docs are under `node_modules/eve/docs/`.
+Line numbers refer to `repos/personal-agent-protocol/content/versions/1.0/spec.mdx` (spec 1.0) and `guides.mdx` in the same folder (guides 1.0). Research notes are under `repos/_research/`. Eve docs are under `node_modules/eve/docs/`.
 
 | Rule | Source | Where P4 meets it |
 |---|---|---|

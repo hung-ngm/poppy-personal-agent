@@ -4,8 +4,8 @@ Back to the [plan](README.md). Decisions behind this step are [ADR 0002](../../a
 
 Source shorthand used below.
 
-- `spec 1.0:N` is line N of `refs/personal-agent-protocol/content/versions/1.0/spec.mdx`.
-- `guides 1.0:N` is line N of `refs/personal-agent-protocol/content/versions/1.0/guides.mdx`.
+- `spec 1.0:N` is line N of `repos/personal-agent-protocol/content/versions/1.0/spec.mdx`.
+- `guides 1.0:N` is line N of `repos/personal-agent-protocol/content/versions/1.0/guides.mdx`.
 - `CIMD-03 §N` is section N of draft-ietf-oauth-client-id-metadata-document-03, read on datatracker during research.
 - `7523bis-11 §N` is section N of draft-ietf-oauth-rfc7523bis-11, read on datatracker for this step.
 - README sections are cited by their headings. `0002:N` and `0004:N` are lines of those ADRs.
@@ -18,7 +18,7 @@ Give the deployment its permanent Poppy identity, served only on the identity or
 
 ## Depends on
 
-- [ ] Nothing in this plan. Commit straight to `main`. Poppy stays off in production until the Operator checkpoint below.
+- [x] Nothing in this plan. P2 landed as commits straight to `main`, before the plan moved to pull requests on 2026-12-15. Poppy stayed off in production until the Operator checkpoint below.
 
 P2 has an Operator checkpoint. The Operator confirms the exact `client_id` URL before the four variables are set in production, because the URL is permanent once a Company has seen it (README, "How work lands" and "Public routes"). Until then every P2 commit lands with Poppy off.
 
@@ -339,7 +339,7 @@ With the four Poppy variables set, `https://<identity origin>/poppy/agent.json` 
     It generates a fresh root key set and KEK in memory, sets the four variables on `process.env` with `POPPY_IDENTITY_ORIGIN=http://localhost:3000` and `POPPY_COMPANY_ALLOWLIST=localhost:4010`, sets `BETTER_AUTH_URL=http://localhost:3000`, applies `overrides` where `undefined` deletes a variable, and `restore()` puts the old values back. No private key is committed.
 
 17. Write the test files listed under Verification. `test/poppy/boundary.test.ts` reads files with `node:fs` and checks two rules.
-    - It walks the repo and skips `node_modules`, `.git`, `.nuxt`, `.output`, `.eve`, `.data`, `.vercel`, `refs`, and every `.env*` file.
+    - It walks the repo and skips `node_modules`, `.git`, `.nuxt`, `.output`, `.eve`, `.data`, `.vercel`, `repos`, and every `.env*` file.
     - The strings `POPPY_ROOT_KEY` and `POPPY_KEK` appear only under `server/utils/poppy/`, `scripts/poppy/`, `test/poppy/`, `docs/`, and in `AGENTS.md` and `GLOSSARY.md`.
     - The identifiers `openSecret`, `sealSecret`, `deriveSubkey`, `parseKek`, `parseRootKeys`, `rootSigner` and `createRootSigner` appear only under `server/utils/poppy/`, `test/poppy/`, and `docs/`, because the plan itself names them.
 
@@ -446,11 +446,12 @@ Set up once. Run `pnpm -s poppy:keys >> .env`, note the `kid` it prints, append 
 - [ ] **L4. Poppy off.** Comment out `POPPY_KEK` in `.env` and restart `pnpm dev`. Pass when both routes answer 404 on `localhost:3000`, the dev log shows no `[poppy] off` line because an unset variable is not an error, and signing in and chatting at `http://localhost:3000` work as before. Restore the line.
 - [x] **L5. Signed against the live key set.** Run `POPPY_LIVE_ORIGIN=http://localhost:3000 pnpm test test/poppy/identity.live.test.ts`. The file is skipped unless `POPPY_LIVE_ORIGIN` is set. It loads `.env` with `process.loadEnvFile()` (Node API, inferred), fetches both documents with `redirect: "manual"`, signs one client assertion and one delegation with `rootSigner()`, and verifies both with `createRemoteJWKSet` on the fetched `jwks_uri`. Pass when Vitest reports the file passed.
 - [ ] **L6. Production, Poppy off.** Run this box after the last P2 commit deploys and before the Operator checkpoint. Run `curl -si https://<production origin>/poppy/agent.json` and the same for `/poppy/jwks.json`. Pass when both answer 404 with `cache-control: no-store`, and the README production check passes with Poppy off.
-- [ ] **L7. Production, Poppy on.** Run this box after the Operator checkpoint. Set the four production variables with the commands in step 14 and deploy. This is the only check of how `getRequestOrigin` sees a request on Vercel. If it saw `http://`, the identity origin would answer 404. That failure leaves Poppy dark, so fix forward on `main`.
+- [x] **L7. Production, Poppy on.** Run this box after the Operator checkpoint. Set the four production variables with the commands in step 14 and deploy. This is the only check of how `getRequestOrigin` sees a request on Vercel. If it saw `http://`, the identity origin would answer 404. That failure leaves Poppy dark, so fix forward on `main`.
   - Run `curl -si https://<identity origin>/poppy/agent.json`. Pass when the status is 200, not 301, 307 or 308, and `client_id` equals that URL.
   - Run `curl -s https://<identity origin>/poppy/jwks.json`. Pass when the `kid` equals the one printed when the production key was generated.
   - Run `curl -si https://<immutable deployment host>/poppy/agent.json` and `curl -si https://<project>.vercel.app/poppy/agent.json`, unless one of them is the identity origin. With Deployment Protection on, add `-H "x-vercel-protection-bypass: <secret>"`. Pass when each answers 404.
   - If the identity origin domain is not chosen yet, see the open request at the end of this file.
+  - Result 2026-12-14. The Operator chose `https://poppy-personal-agent.vercel.app` as the identity origin, so the `client_id` is `https://poppy-personal-agent.vercel.app/poppy/agent.json`. It answered 200 with that `client_id`, and the key set held one key with `kid` `oeko7d8HAYSEpnKpRiaOGT6X4D-fKLeufUp8ojMrGTA`. Deployment Protection sends the other hosts to `vercel.com/sso-api` with a 302 before the app runs, so the other-host requests went through `vercel curl`, which uses the CLI login. The immutable deployment host and `poppy-personal-agent-minhhung123s-projects.vercel.app` each answered 404 with `cache-control: no-store` for both documents. `pnpm poppy:prod-check --other-host` sends plain requests, so it sees the 302 on a protected host.
 
 ### Perf
 
@@ -478,4 +479,4 @@ The first measurement becomes the baseline. Every number here is a guess until t
 
 ## Contract change requests
 
-1. **Production identity check.** If the identity origin domain is not chosen when P2's last commit lands, L7 and the Poppy-on half of the production boxes cannot run. P2's commits then stay in production with Poppy off. P3a and P3b may start, because they contact no real Company. P3c's Cliffside Retail boxes wait. Settled when the Operator chooses the domain and passes the checkpoint.
+1. **Production identity check.** Settled 2026-12-14: the Operator chose `https://poppy-personal-agent.vercel.app`. If the identity origin domain is not chosen when P2's last commit lands, L7 and the Poppy-on half of the production boxes cannot run. P2's commits then stay in production with Poppy off. P3a and P3b may start, because they contact no real Company. P3c's Cliffside Retail boxes wait. Settled when the Operator chooses the domain and passes the checkpoint.

@@ -45,7 +45,7 @@ Before P5, the Eve agent can reach a Company only through `poppy_message`. After
 
 ## Protocol rules
 
-Line numbers refer to `refs/personal-agent-protocol/content/versions/1.0/spec.mdx` (spec 1.0) and `guides.mdx` in the same folder (guides 1.0). Research notes are under `refs/_research/`.
+Line numbers refer to `repos/personal-agent-protocol/content/versions/1.0/spec.mdx` (spec 1.0) and `guides.mdx` in the same folder (guides 1.0). Research notes are under `repos/_research/`.
 
 How a Company publishes its API. `poppy.json` has an `apis` list, and each entry has a `type`, a `url`, and a short `description` (spec 1.0:189). For `type: "openapi"` the `url` points at an OpenAPI 3.0 or 3.1 document (spec 1.0:1404-1406). The request URLs that document describes are where the Personal Agent sends the Session header (spec 1.0:887-890). Service metadata is the protected resource metadata fetched from the OpenAPI `servers` URL before the first signed-in call, to learn whether the service needs its own token (spec 1.0:684-691). P5 makes only signed-out calls, so it fetches no service metadata. It records each operation's server URL so P6 can. Cliffside Retail lists `https://www.cliffside-retail.com/openapi.json` and an MCP server (02-guides-agents.md:777-781). P5 uses the first and skips the second.
 
