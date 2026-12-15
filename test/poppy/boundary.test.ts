@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 const root = join(import.meta.dirname, "..", "..");
 
-const SKIPPED_DIRS = new Set(["node_modules", ".git", ".nuxt", ".output", ".eve", ".data", ".vercel", "refs"]);
+const SKIPPED_DIRS = new Set(["node_modules", ".git", ".nuxt", ".output", ".eve", ".data", ".vercel", "repos"]);
 
 function repoFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

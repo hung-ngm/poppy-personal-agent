@@ -1,13 +1,13 @@
 # P1. Prototype the wake path
 
-Back to the [plan](README.md). Decision under test is [ADR 0006](../../adr/0006-waits-as-eve-interactive-authorizations.md). Research behind it is [07-wake-paths.md](../../../refs/_research/07-wake-paths.md).
+Back to the [plan](README.md). Decision under test is [ADR 0006](../../adr/0006-waits-as-eve-interactive-authorizations.md). Research behind it is [07-wake-paths.md](../../../repos/_research/07-wake-paths.md).
 
 Source shorthand used below.
 
-- `spec 1.0:N` is line N of `refs/personal-agent-protocol/content/versions/1.0/spec.mdx`.
+- `spec 1.0:N` is line N of `repos/personal-agent-protocol/content/versions/1.0/spec.mdx`.
 - `eve:<path>:N` is line N of `node_modules/eve/docs/<path>` (eve 1.2.0).
 - `eve-src:<path> symbol` is a minified file under `node_modules/eve/dist/src/`, cited by symbol.
-- `07:N` is line N of `refs/_research/07-wake-paths.md`. `0006:N` is line N of ADR 0006. A README source names the README section in quotes, because the README's line numbers move.
+- `07:N` is line N of `repos/_research/07-wake-paths.md`. `0006:N` is line N of ADR 0006. A README source names the README section in quotes, because the README's line numbers move.
 - Labels follow the research note. **Verified** means read in a source. **Inferred** means it follows from verified facts but has not run. **Guess** means no direct evidence.
 
 ## Goal

@@ -4,8 +4,8 @@ Back to the [plan](README.md). Decisions behind this step are [ADR 0002](../../a
 
 Source shorthand used below.
 
-- `spec 1.0:N` is line N of `refs/personal-agent-protocol/content/versions/1.0/spec.mdx`.
-- `guides 1.0:N` is line N of `refs/personal-agent-protocol/content/versions/1.0/guides.mdx`.
+- `spec 1.0:N` is line N of `repos/personal-agent-protocol/content/versions/1.0/spec.mdx`.
+- `guides 1.0:N` is line N of `repos/personal-agent-protocol/content/versions/1.0/guides.mdx`.
 - `CIMD-03 §N` is section N of draft-ietf-oauth-client-id-metadata-document-03, read on datatracker during research.
 - `7523bis-11 §N` is section N of draft-ietf-oauth-rfc7523bis-11, read on datatracker for this step.
 - README sections are cited by their headings. `0002:N` and `0004:N` are lines of those ADRs.
@@ -339,7 +339,7 @@ With the four Poppy variables set, `https://<identity origin>/poppy/agent.json` 
     It generates a fresh root key set and KEK in memory, sets the four variables on `process.env` with `POPPY_IDENTITY_ORIGIN=http://localhost:3000` and `POPPY_COMPANY_ALLOWLIST=localhost:4010`, sets `BETTER_AUTH_URL=http://localhost:3000`, applies `overrides` where `undefined` deletes a variable, and `restore()` puts the old values back. No private key is committed.
 
 17. Write the test files listed under Verification. `test/poppy/boundary.test.ts` reads files with `node:fs` and checks two rules.
-    - It walks the repo and skips `node_modules`, `.git`, `.nuxt`, `.output`, `.eve`, `.data`, `.vercel`, `refs`, and every `.env*` file.
+    - It walks the repo and skips `node_modules`, `.git`, `.nuxt`, `.output`, `.eve`, `.data`, `.vercel`, `repos`, and every `.env*` file.
     - The strings `POPPY_ROOT_KEY` and `POPPY_KEK` appear only under `server/utils/poppy/`, `scripts/poppy/`, `test/poppy/`, `docs/`, and in `AGENTS.md` and `GLOSSARY.md`.
     - The identifiers `openSecret`, `sealSecret`, `deriveSubkey`, `parseKek`, `parseRootKeys`, `rootSigner` and `createRootSigner` appear only under `server/utils/poppy/`, `test/poppy/`, and `docs/`, because the plan itself names them.
 

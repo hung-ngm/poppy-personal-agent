@@ -522,7 +522,7 @@ Engine modules never use Nuxt auto-imports and never import `@nuxthub/db`. Every
 
 	**Check.** `test/poppy/engine.test.ts` has a passing "discovery request" block. It asserts that a discovery request carries no `Poppy-*` header and that each attempt writes one row.
 
-8. **Mock Company, discovery half.** Create `test/poppy/mock-company/{index,knobs,violations,discovery}.ts`. Port the ideas from the validator's `test/fake-company.ts` and from pda's mock Company (04-pda.md:3045, 3108). Import nothing from `refs/`.
+8. **Mock Company, discovery half.** Create `test/poppy/mock-company/{index,knobs,violations,discovery}.ts`. Port the ideas from the validator's `test/fake-company.ts` and from pda's mock Company (04-pda.md:3045, 3108). Import nothing from `repos/`.
 
 	```ts
 	export type MockCompany = {

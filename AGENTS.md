@@ -69,6 +69,15 @@ Eve's `fileMemory()` provider, bound in [`agent/memory/profile.ts`](agent/memory
 and scoped per principal. Documents live in private Vercel Blob storage; the
 agent maintains them with `profile__save_memory` and `profile__remove_memory`.
 
+## Reference Repositories
+
+`repos/` holds gitignored clones that are read-only references. Never import from them, run them, or edit them.
+
+- `repos/personal-agent-protocol`: study the Poppy 1.0 spec, guides and `kit/` schemas here before writing protocol code.
+- `repos/pda`: study this reference Personal Agent and its mock Company for working Poppy patterns and test cases.
+- `repos/print-with-poppy`: study this live Poppy Company to see the server side of every flow.
+- `repos/_research`: study these research notes for the reasoning behind the plan before changing a phase.
+
 ## Customization Checklist
 
 - [`shared/agent.ts`](shared/agent.ts) — branding

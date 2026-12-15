@@ -311,7 +311,7 @@ Rules for every result:
 - After a request gets no answer, the engine resends it only where the protocol makes the resend safe. Those cases are a conversation `POST` with the same request id (spec 1.0:1522, 1603-1611), a request with the same Approval before its expiry, and a read. See ADR 0007. A request that never left the process cannot have reached the Company. A 429 says the Company refused the request, and the spec expects it to be sent again after `Retry-After` (spec 1.0:1201-1205). Either may be sent again.
 - A Company with several domains under one issuer is out of v1. The engine answers `domain_conflict`.
 - Every delegated key and every DPoP key serves one Company User ID.
-- Content under `refs/` is reference material. Port ideas and test cases from it. Do not import from it, and do not run anything in it.
+- Content under `repos/` is reference material. Port ideas and test cases from it. Do not import from it, and do not run anything in it.
 
 ## Step file template
 

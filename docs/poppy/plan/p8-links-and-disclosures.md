@@ -45,7 +45,7 @@ Before P8, a Company that sends links or disclosures in `extensions` has them ig
 
 ## Protocol rules
 
-Sources use short names. LNK is `refs/personal-agent-protocol/content/versions/1.0/extensions/links.mdx`. DSC is `refs/personal-agent-protocol/content/versions/1.0/extensions/disclosures.mdx`. SPEC and GUIDES are the 1.0 `spec.mdx` and `guides.mdx` in the same folder's parent. KIT is `refs/personal-agent-protocol/kit/company/schemas/`. Numbers after a colon are line numbers.
+Sources use short names. LNK is `repos/personal-agent-protocol/content/versions/1.0/extensions/links.mdx`. DSC is `repos/personal-agent-protocol/content/versions/1.0/extensions/disclosures.mdx`. SPEC and GUIDES are the 1.0 `spec.mdx` and `guides.mdx` in the same folder's parent. KIT is `repos/personal-agent-protocol/kit/company/schemas/`. Numbers after a colon are line numbers.
 
 | # | Rule | Source |
 |---|---|---|
@@ -118,7 +118,7 @@ Sources use short names. LNK is `refs/personal-agent-protocol/content/versions/1
 
    - It returns empty lists unless `message.role` is `company` (R5, R11).
    - It reads `extensions.links` only when `declared` holds links version 1, and `extensions.disclosures` only when `declared` holds disclosures version 1. Content for a Poppy extension the Session did not declare is ignored, never shown (R14, R15).
-   - A value that is not an object with an `items` array is ignored whole. Each item is checked on its own, and a bad item is dropped and counted (R4, R10). The zod schemas port the KIT constraints. Do not import from `refs/`.
+   - A value that is not an object with an `items` array is ignored whole. Each item is checked on its own, and a bad item is dropped and counted (R4, R10). The zod schemas port the KIT constraints. Do not import from `repos/`.
    - A link survives only when `new URL(url)` parses, the protocol is `https:`, there is no username or password, and the hostname is not an IP literal, `localhost`, or a name ending in `.localhost`, `.local`, or `.internal` (R4, R19).
    - `href` keeps the origin and path and drops the query and fragment (R20). `queryRemoved` records whether anything was dropped. `domain` is the hostname as `URL` serialises it, which is the ASCII form, so a look-alike Unicode domain shows as punycode.
    - `title` is trimmed. Control characters and the bidirectional overrides U+202A to U+202E and U+2066 to U+2069 are removed. Whitespace runs collapse to one space. The result is cut to `MAX_TITLE_CHARS`. An empty title becomes null.
