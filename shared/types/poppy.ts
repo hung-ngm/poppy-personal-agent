@@ -121,6 +121,7 @@ export type PoppyMessageRequest = PoppyCallScope & {
   readIndex: number;
   deadline: EpochMilliseconds;
   textBudget: number;
+  account?: string;
 };
 
 export type PoppyReadRequest = PoppyCallScope & {
@@ -130,6 +131,7 @@ export type PoppyReadRequest = PoppyCallScope & {
   readIndex: number;
   deadline: EpochMilliseconds;
   textBudget: number;
+  account?: string;
 };
 
 export type PoppyCommitRequest = PoppyCallScope & {
@@ -137,12 +139,14 @@ export type PoppyCommitRequest = PoppyCallScope & {
   conversation: string;
   commitIndex: number | null;
   close: boolean;
+  account?: string;
 };
 
 export type PoppyMessageStep = {
   result: PoppyToolResult<PoppyMessageData>;
   next: "read" | "stop";
   pauseMs: number;
+  park?: PoppyPark;
 };
 
 export type PoppyDiscoverResult =
@@ -157,6 +161,7 @@ export type PoppyApiCallInput = {
   api?: number;
   params?: Record<string, string | number | boolean>;
   body?: Record<string, unknown> | unknown[];
+  account?: string;
 };
 
 export type PoppyApiSearchData = { apis: number; total: number; matched: number; shown: number; detail: boolean };

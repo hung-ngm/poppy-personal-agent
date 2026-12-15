@@ -671,7 +671,7 @@ The names are in the README section "Shared engine exports". These are the ones 
 
 28. Edit the internal route behind `poppy_message` (P3) and its tool. Add the optional input `account`. Its order matches item 27, with one difference that rule 33 requires. A 2xx answer with an `authorization` event, a matching `WWW-Authenticate`, or both is one need. The message was accepted, so the follow-up never sends it again. After a completed sign-in, the follow-up reads the conversation's events after its saved cursor, once, with the account's access token (spec 1.0:1773-1776). An `authorization` event with an unknown `error` value is still a need for its `scope` (spec 1.0:2122-2124). Whether a Company answers the earlier message on that read without a new message is inferred.
 
-- [ ] **Check.** `test/poppy/challenges.test.ts` passes. It covers one test per row of the table, multi-challenge headers, and a quoted `scope`. After sign-in, `poppy_api_call` sends its request exactly twice in total, and a second challenge returns `scope_not_granted`. `poppy_message` posts the message exactly once, and the Mock's count of message posts is 1. A sign-out followed by a challenge returns `signed_out` and opens no sign-in attempt.
+- [x] **Check.** `test/poppy/challenges.test.ts` passes. It covers one test per row of the table, multi-challenge headers, and a quoted `scope`. After sign-in, `poppy_api_call` sends its request exactly twice in total, and a second challenge returns `scope_not_granted`. `poppy_message` posts the message exactly once, and the Mock's count of message posts is 1. A sign-out followed by a challenge returns `signed_out` and opens no sign-in attempt.
 
 ### Step 10. Sign out, forget, and account deletion
 

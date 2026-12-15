@@ -1,5 +1,5 @@
-import { and, eq, inArray } from "drizzle-orm";
-import { poppyAddedCompanies, poppyConversations, poppySessions } from "../../db/schema/poppy";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { poppyAccounts, poppyAddedCompanies, poppyConversations, poppySessions, poppySignIns } from "../../db/schema/poppy";
 import type { ConversationRow } from "../../db/schema/poppy";
 import type {
   PoppyCommitRequest,
@@ -7,15 +7,24 @@ import type {
   PoppyMessageData,
   PoppyMessageRequest,
   PoppyMessageStep,
+  PoppyPark,
   PoppyReadRequest,
+  PoppySignInErrorCode,
   PoppyStopReason,
 } from "../../../shared/types/poppy";
+import { signInError } from "../../../shared/utils/poppy-sign-in";
+import { accountsFor, scopeList } from "./accounts";
+import { chooseAccount } from "./challenges";
+import { requestIdFor } from "./ids";
+import { followUpStep, readSignInMetadata, signInForChallenge } from "./sign-in";
 import { isAllowedDomain, isBlockedDomain } from "./config";
 import {
   closeConversation,
   commitRead,
   CONVERSATION_ERRORS,
   ConversationFailure,
+  ConversationNeedsAccount,
+  ConversationSignedOut,
   ConversationUnknownOutcome,
   readEvents,
   sendMessage,
@@ -167,6 +176,7 @@ async function guarded(
   }
   catch (error) {
     if (error instanceof MessageError) return errorStep(error.code);
+    if (error instanceof MessageSignInError) return signInStep(error.code, normalizeDomain(input.company) ?? input.company);
     if (error instanceof ConversationUnknownOutcome) return { result: { status: "unknown_outcome", reference: error.reference }, next: "stop", pauseMs: 0 };
     if (error instanceof ConversationFailure) {
       const company = normalizeDomain(input.company);
@@ -177,14 +187,122 @@ async function guarded(
   }
 }
 
+const signInStep = (code: PoppySignInErrorCode, domain: string): PoppyMessageStep =>
+  ({ result: signInError(code, domain), next: "stop", pauseMs: 0 });
+
+const parkStep = (park: PoppyPark): PoppyMessageStep =>
+  ({ result: { status: "needs_user", act: "sign_in", url: park.url }, next: "stop", pauseMs: 0, park });
+
+type Need = { scopes: string[] | null; sentWith: string | null; accepted: ConversationStep | null };
+
+async function grantedScopes(deps: PoppyDeps, accountId: string | null): Promise<string[]> {
+  if (accountId === null) return [];
+  const [account] = await deps.db.select({ scopes: poppyAccounts.scopes, status: poppyAccounts.status })
+    .from(poppyAccounts).where(eq(poppyAccounts.id, accountId)).limit(1);
+  return account?.status === "signed_in" ? scopeList(account.scopes) : [];
+}
+
+async function stepWithAccount(
+  deps: PoppyDeps,
+  checked: Checked,
+  accountId: string | null,
+  run: (call: ConversationCall) => Promise<ConversationStep>,
+): Promise<ConversationStep | Need> {
+  try {
+    const step = await run({ ...checked.call, accountId });
+    if (!step.signInRequested) return step;
+    const granted = await grantedScopes(deps, accountId);
+    if (accountId !== null && step.signInScopes !== null && step.signInScopes.every((scope) => granted.includes(scope))) {
+      return { ...step, signInRequested: false, signInScopes: null };
+    }
+    return { scopes: step.signInScopes, sentWith: accountId, accepted: step };
+  }
+  catch (error) {
+    if (error instanceof ConversationNeedsAccount) return { scopes: error.scopes, sentWith: error.accountId, accepted: null };
+    if (error instanceof ConversationSignedOut) throw new MessageSignInError("signed_out");
+    throw error;
+  }
+}
+
+class MessageSignInError extends Error {
+  readonly code: PoppySignInErrorCode;
+
+  constructor(code: PoppySignInErrorCode) {
+    super(code);
+    this.code = code;
+  }
+}
+
+async function callAccount(deps: PoppyDeps, userId: string, key: string): Promise<string | null> {
+  const [row] = await deps.db
+    .select({ accountId: poppySignIns.accountId })
+    .from(poppySignIns)
+    .where(and(
+      eq(poppySignIns.userId, userId),
+      eq(poppySignIns.status, "completed"),
+      sql`${poppySignIns.followUps} @> ${JSON.stringify([{ key }])}::jsonb`,
+    ))
+    .orderBy(desc(poppySignIns.createdAt))
+    .limit(1);
+  return row?.accountId ?? null;
+}
+
+async function withNeeds(
+  deps: PoppyDeps,
+  checked: Checked,
+  input: { userId: string; account?: string; deadline: number; textBudget: number },
+  followUpKey: string,
+  start: { accountId: string | null; chosen: boolean },
+  run: (call: ConversationCall) => Promise<ConversationStep>,
+): Promise<PoppyMessageStep> {
+  let { accountId, chosen } = start;
+  for (;;) {
+    const step = await stepWithAccount(deps, checked, accountId, run);
+    if ("conversation" in step) return messageStep(deps, checked, step, input.deadline, input.textBudget);
+    if (chosen) return signInStep("scope_not_granted", checked.domain);
+    const meta = readSignInMetadata(checked.call.company);
+    if ("refused" in meta) {
+      return step.accepted === null
+        ? errorStep("sign_in_required")
+        : messageStep(deps, checked, step.accepted, input.deadline, input.textBudget);
+    }
+    const choice = chooseAccount(deps, {
+      accounts: await accountsFor(deps, input.userId, checked.call.added.id, meta.issuer),
+      needed: step.scopes,
+      sentWith: step.sentWith,
+      requested: input.account ?? null,
+    });
+    if (choice.kind === "error") return signInStep(choice.code, checked.domain);
+    if (choice.kind === "sign_in") {
+      const parked = await signInForChallenge(deps, {
+        userId: input.userId,
+        addedCompanyId: checked.call.added.id,
+        domain: checked.domain,
+        needed: step.scopes!,
+        target: choice.target,
+        followUp: { key: followUpKey, tool: "poppy_message" },
+      });
+      return parked.status === "park" ? parkStep(parked) : { result: parked, next: "stop", pauseMs: 0 };
+    }
+    accountId = choice.accountId;
+    chosen = true;
+  }
+}
+
 export async function poppyMessage(deps: PoppyDeps, input: PoppyMessageRequest): Promise<PoppyMessageStep> {
   return guarded(deps, input, async () => {
     const checked = await checkCall(deps, input);
     const key = readKey(input, input.readIndex);
-    const step = checked.conversation === null
-      ? await startConversation(deps, checked.call, input.text, key, input.textBudget)
-      : await sendMessage(deps, checked.call, checked.conversation, input.text, key, input.textBudget);
-    return messageStep(deps, checked, step, input.deadline, input.textBudget);
+    const followUpKey = requestIdFor(deps.requestIdKey, input, "follow_up");
+    const followUp = await followUpStep(deps, input.userId, followUpKey);
+    if (followUp.kind === "park") return parkStep(followUp.park);
+    if (followUp.kind === "settled") return signInStep(followUp.code, checked.domain);
+    const start = followUp.kind === "send"
+      ? { accountId: followUp.accountId, chosen: true }
+      : { accountId: input.account ?? await callAccount(deps, input.userId, followUpKey), chosen: false };
+    return withNeeds(deps, checked, input, followUpKey, start, (call) => checked.conversation === null
+      ? startConversation(deps, call, input.text, key, input.textBudget)
+      : sendMessage(deps, call, checked.conversation, input.text, key, input.textBudget));
   });
 }
 
@@ -192,20 +310,29 @@ export async function poppyRead(deps: PoppyDeps, input: PoppyReadRequest): Promi
   return guarded(deps, input, async () => {
     const checked = await checkCall(deps, input);
     const keys = { commit: input.commitIndex === null ? null : readKey(input, input.commitIndex), read: readKey(input, input.readIndex) };
-    const step = await readEvents(deps, checked.call, checked.conversation!, keys, input.textBudget, holdSeconds(deps, input.deadline));
-    return messageStep(deps, checked, step, input.deadline, input.textBudget);
+    const followUpKey = requestIdFor(deps.requestIdKey, input, "follow_up");
+    const accountId = input.account ?? await callAccount(deps, input.userId, followUpKey);
+    let first = true;
+    return withNeeds(deps, checked, input, followUpKey, { accountId, chosen: accountId !== null }, (call) => {
+      const commit = first ? keys.commit : null;
+      first = false;
+      return readEvents(deps, call, checked.conversation!, { commit, read: keys.read }, input.textBudget, holdSeconds(deps, input.deadline));
+    });
   });
 }
 
 export async function poppyCommit(deps: PoppyDeps, input: PoppyCommitRequest): Promise<PoppyMessageStep> {
   return guarded(deps, input, async () => {
     const checked = await checkCall(deps, input);
+    const accountId = input.account ?? await callAccount(deps, input.userId, requestIdFor(deps.requestIdKey, input, "follow_up"));
+    checked.call.accountId = accountId;
     let conversation = await commitRead(deps, checked.conversation!, input.commitIndex === null ? null : readKey(input, input.commitIndex));
     if (input.close && !conversation.working) conversation = await closeConversation(deps, checked.call, conversation);
     const step: ConversationStep = {
       conversation,
       companyText: [],
       signInRequested: false,
+      signInScopes: null,
       directRequested: false,
       missedEvents: false,
       heldMs: 0,

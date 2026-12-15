@@ -1,9 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
 import { poppyAccounts, poppyAddedCompanies, poppyCompanies, poppyKeys, poppySignIns } from "../../db/schema/poppy";
 import type { AccountRow, AddedCompanyRow, CompanyRow, SignInRow } from "../../db/schema/poppy";
 import type {
-  PoppyAccountSummary, PoppyCallScope, PoppyInternalAnswer, PoppySignInErrorCode, PoppySignInPage, PoppySignInStartAnswer,
+  PoppyAccountSummary, PoppyCallScope, PoppyInternalAnswer, PoppyPark, PoppySignInErrorCode, PoppySignInPage, PoppySignInStartAnswer,
   PoppySignInState, PoppyWakePrompt,
 } from "../../../shared/types/poppy";
 import {
@@ -16,7 +16,7 @@ import { newLocalId } from "./ids";
 import { openSecret, sealSecret } from "./kek";
 import { authorizationFields, exchangeCode, pushAuthorizationRequest, revokeRefreshToken } from "./oauth";
 import type { OAuthTarget, TokenResponse } from "./oauth";
-import { signInError } from "../../../shared/utils/poppy-sign-in";
+import { signInError, signInOutcome } from "../../../shared/utils/poppy-sign-in";
 import { actPageUrl, wake } from "./waits";
 
 export type SignInFollowUp = { key: string; tool: "poppy_api_call" | "poppy_message"; sentAt: string | null };
@@ -626,4 +626,64 @@ async function storeSignedIn(
     if (error instanceof Error && error.name === "TransactionRollbackError") return null;
     throw error;
   });
+}
+
+export type FollowUpStep =
+  | { kind: "fresh" }
+  | { kind: "park"; park: PoppyPark }
+  | { kind: "send"; accountId: string }
+  | { kind: "settled"; code: PoppySignInErrorCode };
+
+export function parkOn(deps: PoppyDeps, signInId: string): PoppyPark {
+  return { status: "park", act: "sign_in", signInId, url: actPageUrl(deps.config, "sign_in", signInId) };
+}
+
+async function claimFollowUp(deps: PoppyDeps, signInId: string, key: string): Promise<boolean> {
+  return deps.db.transaction(async (tx) => {
+    const [row] = await tx.select().from(poppySignIns).where(eq(poppySignIns.id, signInId)).for("update");
+    const entry = row?.followUps.find((followUp) => followUp.key === key);
+    if (!row || !entry || entry.sentAt !== null) return false;
+    const sentAt = new Date(deps.now()).toISOString();
+    await tx.update(poppySignIns)
+      .set({ followUps: row.followUps.map((followUp) => (followUp.key === key ? { ...followUp, sentAt } : followUp)) })
+      .where(eq(poppySignIns.id, signInId));
+    return true;
+  });
+}
+
+export async function followUpStep(deps: PoppyDeps, userId: string, key: string): Promise<FollowUpStep> {
+  const [row] = await deps.db
+    .select()
+    .from(poppySignIns)
+    .where(and(eq(poppySignIns.userId, userId), sql`${poppySignIns.followUps} @> ${JSON.stringify([{ key }])}::jsonb`))
+    .orderBy(desc(poppySignIns.createdAt))
+    .limit(1);
+  if (!row) return { kind: "fresh" };
+  const signIn = await applyLazyRules(deps, row);
+  const entry = signIn.followUps.find((followUp) => followUp.key === key);
+  if (!entry || entry.sentAt !== null) return { kind: "fresh" };
+  if (signIn.status === "pending") return { kind: "park", park: parkOn(deps, signIn.id) };
+  if (!await claimFollowUp(deps, signIn.id, key)) return { kind: "fresh" };
+  if (signIn.status === "completed" && signIn.accountId !== null) return { kind: "send", accountId: signIn.accountId };
+  return { kind: "settled", code: signInOutcome(signIn) ?? "sign_in_failed" };
+}
+
+export async function signInForChallenge(deps: PoppyDeps, input: {
+  userId: string;
+  addedCompanyId: string;
+  domain: string;
+  needed: string[];
+  target: SignInTarget;
+  followUp: { key: string; tool: SignInFollowUp["tool"] };
+}): Promise<PoppyPark | ReturnType<typeof signInError>> {
+  const opened = await openSignIn(deps, {
+    userId: input.userId,
+    addedCompanyId: input.addedCompanyId,
+    scopes: input.needed,
+    target: input.target,
+    source: "challenge",
+    followUp: input.followUp,
+  });
+  if ("error" in opened) return signInError(opened.error, input.domain);
+  return parkOn(deps, opened.signInId);
 }

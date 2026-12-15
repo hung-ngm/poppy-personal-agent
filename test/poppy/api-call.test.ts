@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { poppyAddedCompanies, poppyWireLog } from "../../server/db/schema/poppy";
 import { callApi, searchApi } from "../../server/utils/poppy/api-call";
 import type { PoppyDeps } from "../../server/utils/poppy/deps";
-import type { PoppyApiCallInput, PoppyToolResult } from "../../shared/types/poppy";
+import type { PoppyApiCallInput, PoppyInternalAnswer } from "../../shared/types/poppy";
 import { expectNoViolations } from "./mock-company";
 import type { MockCompany, RecordedRequest } from "./mock-company";
 import { SHOP_PATH, SIGNED_IMAGE_URL } from "./mock-company/api";
@@ -72,24 +72,31 @@ function expectClean(result: unknown, companyUserId: string) {
   expect(json).not.toContain(companyUserId);
 }
 
-function ok<T>(result: PoppyToolResult<T>) {
+function ok<T>(result: PoppyInternalAnswer<T>) {
   if (result.status !== "ok") throw new Error(`expected ok, got ${JSON.stringify(result)}`);
   return result;
 }
 
 describe("callApi checks", () => {
-  it("refuses a Company that is not added, one off the allowlist and a signed-in operation without a request", async () => {
-    const { deps, scope, call, warm } = await setup();
+  it("refuses a Company that is not added and one off the allowlist without a request", async () => {
+    const { deps, scope, warm } = await setup();
     const before = await warm();
     expect(await callApi(deps, scope, { domain: "other.test", operation: "listProducts" })).toMatchObject({ status: "error", code: "company_not_added" });
     const offList = { ...deps, config: testConfig({ companyAllowlist: TEST_ALLOWLIST.filter((domain) => domain !== "mock.test") }) };
     expect(await callApi(offList, scope, { domain: "mock.test", operation: "listProducts" })).toMatchObject({ status: "error", code: "company_not_allowed" });
+    expect(mock!.requests).toHaveLength(before);
+  });
+
+  it("sends a signed-in operation once and answers sign_in_unsupported when the Company offers no sign-in", async () => {
+    const { call, warm } = await setup();
+    const before = await warm();
     expect(await call({ operation: "listOrders" })).toEqual({
       status: "error",
-      code: "sign_in_required",
-      message: "This operation needs the user's account at mock.test. Scopes orders:read.",
+      code: "sign_in_unsupported",
+      message: "mock.test does not offer sign-in to Personal Agents.",
     });
-    expect(mock!.requests).toHaveLength(before);
+    expect(shopRequests(mock!)).toHaveLength(1);
+    expect(mock!.requests.length - before).toBe(1);
   });
 
   it("answers invalid_arguments without a request", async () => {
@@ -216,13 +223,10 @@ describe("callApi requests", () => {
     expect(mock!.requests.filter((request) => request.host === mock!.hosts.cdn)).toEqual([]);
   });
 
-  it("maps a scope challenge to insufficient_scope", async () => {
+  it("answers a scope challenge from a Company without sign-in with sign_in_unsupported", async () => {
     const { call } = await setup({ scopeChallenge: true });
-    expect(await call({ operation: "listOrders" })).toEqual({
-      status: "error",
-      code: "insufficient_scope",
-      message: "This operation needs more access to the user's account at mock.test. Scopes orders:read.",
-    });
+    expect(await call({ operation: "listOrders" })).toMatchObject({ status: "error", code: "sign_in_unsupported" });
+    expect(shopRequests(mock!)).toHaveLength(1);
   });
 
   it("uses the same Idempotency-Key when Eve runs the same tool call again", async () => {

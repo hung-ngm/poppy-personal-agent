@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { poppyAccounts, poppyAddedCompanies, poppyCompanies, poppyKeys } from "../../db/schema/poppy";
 import type { AccountRow } from "../../db/schema/poppy";
 import type { PoppyAccountSummary } from "../../../shared/types/poppy";
@@ -201,4 +201,11 @@ export async function refreshAccount(
       .where(eq(poppyAccounts.id, row.id));
     return { accountId: row.id, generation, accessToken: tokens.accessToken, tokenType: tokens.tokenType, dpopKeyId: row.dpopKeyId };
   });
+}
+
+export async function accountsFor(deps: PoppyDeps, userId: string, addedCompanyId: string, issuer: string | null): Promise<PoppyAccountSummary[]> {
+  const rows = await deps.db.select().from(poppyAccounts)
+    .where(and(eq(poppyAccounts.userId, userId), eq(poppyAccounts.addedCompanyId, addedCompanyId)))
+    .orderBy(asc(poppyAccounts.signedInAt));
+  return rows.filter((row) => issuer === null || row.issuer === issuer).map(accountSummary);
 }
