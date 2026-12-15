@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import {
-  poppyAddedCompanies, poppyCompanies, poppyConversations, poppyKeys, poppySessions, poppyWaits, poppyWireLog,
+  poppyAccounts, poppyAddedCompanies, poppyCompanies, poppyConversations, poppyKeys, poppySessions, poppySignIns, poppyWaits,
+  poppyWireLog,
 } from "../../db/schema/poppy";
 import type { AddedCompanyRow, CompanyRow } from "../../db/schema/poppy";
 import type {
@@ -17,6 +18,8 @@ import type {
 import { normalizeProposedDomain } from "./allowlist";
 import { budgetCompanyText, COMPANY_TEXT_LIMIT, toCompanyText } from "./company-text";
 import { isAllowedDomain } from "./config";
+import { accountRows, accountsOfUser, accountSummary, signOutAccount } from "./accounts";
+import { poppyDeps } from "./deps";
 import type { PoppyDeps } from "./deps";
 import { discoverCompany } from "./discovery";
 import { newCompanyUserId, newLocalId } from "./ids";
@@ -34,7 +37,7 @@ type Pair = { added: AddedCompanyRow; company: CompanyRow | null };
 type ProposeResult = PoppyToolResult<PoppyAddData>;
 type ConfirmOutcome = "added" | "not_found" | "not_allowed";
 type DeclineOutcome = "declined" | "not_found" | "already_added";
-type ForgetOutcome = "forgotten" | "not_found";
+export type ForgetOutcome = "not_found" | { signOutConfirmed: boolean };
 
 const errorResult = (code: string, message: string): PoppyProposeResponse => ({ kind: "result", result: { status: "error", code, message } });
 
@@ -198,6 +201,7 @@ async function pairsOf(deps: PoppyDeps, userId: string): Promise<{ added: AddedC
 export async function listCompaniesForTool(deps: PoppyDeps, userId: string): Promise<PoppyToolResult<PoppyCompaniesData>> {
   const pairs = await pairsOf(deps, userId);
   const signIns = await pendingSignIns(deps, userId);
+  const accounts = await accountsOfUser(deps, userId);
   const added = pairs.filter((pair) => pair.added.status === "added");
   const holds = (entry: string) => added.some(({ company }) => company.domain === entry || company.requestedDomains.includes(entry));
   const companyText = budgetCompanyText(
@@ -212,6 +216,7 @@ export async function listCompaniesForTool(deps: PoppyDeps, userId: string): Pro
         domain: company.domain,
         addedAt: (row.decidedAt ?? row.updatedAt).toISOString(),
         offers: offersOf(company.document),
+        accounts: (accounts.get(row.id) ?? []).map(accountSummary),
       })),
       waiting: pairs
         .filter((pair) => pair.added.status === "proposed")
@@ -251,6 +256,7 @@ export async function listCompaniesForPage(
   deps: PoppyDeps,
   userId: LoginSessionUserId,
 ): Promise<{ added: PoppyCompanyRow[]; waiting: PoppyCompanyRow[] }> {
+  const accounts = await accountsOfUser(deps, userId);
   const rows = (await pairsOf(deps, userId)).flatMap(({ added, company }): PoppyCompanyRow[] => {
     if (added.status === "declined") return [];
     return [{
@@ -260,6 +266,7 @@ export async function listCompaniesForPage(
       status: added.status,
       addedAt: added.decidedAt?.toISOString() ?? null,
       url: actPageUrl(deps.config, "add", added.id),
+      accounts: accountRows(accounts.get(added.id) ?? []),
     }];
   });
   return { added: rows.filter((row) => row.status === "added"), waiting: rows.filter((row) => row.status === "proposed") };
@@ -299,8 +306,37 @@ export async function declineAdd(deps: PoppyDeps, userId: LoginSessionUserId, id
   return outcome;
 }
 
-export async function forgetCompany(deps: PoppyDeps, userId: LoginSessionUserId, id: string): Promise<ForgetOutcome> {
-  return await deps.db.transaction(async (tx): Promise<ForgetOutcome> => {
+export const FORGET_SIGN_OUT_CAP_MS = 15_000;
+
+async function signOutEvery(deps: PoppyDeps, userId: string, addedCompanyId: string): Promise<boolean> {
+  const accounts = await deps.db.select({ id: poppyAccounts.id }).from(poppyAccounts)
+    .where(and(eq(poppyAccounts.userId, userId), eq(poppyAccounts.addedCompanyId, addedCompanyId)));
+  if (accounts.length === 0) return true;
+  const all = Promise.all(accounts.map(async (account) => (await signOutAccount(deps, userId, account.id))?.confirmed ?? true));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const capped = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), FORGET_SIGN_OUT_CAP_MS);
+  });
+  try {
+    const confirmed = await Promise.race([all, capped]);
+    if (confirmed === null) {
+      all.catch(() => undefined);
+      return false;
+    }
+    return confirmed.every(Boolean);
+  }
+  finally {
+    clearTimeout(timer);
+  }
+}
+
+async function forgetFor(deps: PoppyDeps, userId: string, id: string): Promise<ForgetOutcome> {
+  const [owned] = await deps.db.select({ id: poppyAddedCompanies.id }).from(poppyAddedCompanies)
+    .where(and(eq(poppyAddedCompanies.id, id), eq(poppyAddedCompanies.userId, userId)))
+    .limit(1);
+  if (!owned) return "not_found";
+  const signOutConfirmed = await signOutEvery(deps, userId, id);
+  const outcome = await deps.db.transaction(async (tx): Promise<"forgotten" | "not_found"> => {
     const [row] = await tx.select().from(poppyAddedCompanies).where(eq(poppyAddedCompanies.id, id)).for("update");
     if (!row || row.userId !== userId) return "not_found";
     const [company] = row.companyId === null
@@ -313,7 +349,31 @@ export async function forgetCompany(deps: PoppyDeps, userId: LoginSessionUserId,
     if (row.companyUserId !== null) await tx.delete(poppyKeys).where(eq(poppyKeys.companyUserId, row.companyUserId));
     await tx.delete(poppyWireLog).where(and(eq(poppyWireLog.userId, userId), inArray(poppyWireLog.company, domains)));
     await tx.delete(poppyWaits).where(and(eq(poppyWaits.act, "add"), eq(poppyWaits.rowId, id)));
+    const signIns = await tx.select({ id: poppySignIns.id, dpopKeyId: poppySignIns.dpopKeyId }).from(poppySignIns)
+      .where(eq(poppySignIns.addedCompanyId, id));
+    const accounts = await tx.select({ dpopKeyId: poppyAccounts.dpopKeyId }).from(poppyAccounts)
+      .where(eq(poppyAccounts.addedCompanyId, id));
+    if (signIns.length > 0) {
+      await tx.delete(poppyWaits).where(and(eq(poppyWaits.act, "sign_in"), inArray(poppyWaits.rowId, signIns.map((signIn) => signIn.id))));
+    }
+    await tx.delete(poppySignIns).where(eq(poppySignIns.addedCompanyId, id));
+    await tx.delete(poppyAccounts).where(eq(poppyAccounts.addedCompanyId, id));
+    const keyIds = [...signIns, ...accounts].flatMap((owner) => (owner.dpopKeyId === null ? [] : [owner.dpopKeyId]));
+    if (keyIds.length > 0) await tx.delete(poppyKeys).where(inArray(poppyKeys.id, keyIds));
     await tx.delete(poppyAddedCompanies).where(eq(poppyAddedCompanies.id, id));
     return "forgotten";
   });
+  return outcome === "not_found" ? "not_found" : { signOutConfirmed };
+}
+
+export async function forgetCompany(deps: PoppyDeps, userId: LoginSessionUserId, id: string): Promise<ForgetOutcome> {
+  return forgetFor(deps, userId, id);
+}
+
+export async function forgetAllCompanies(userId: string): Promise<void> {
+  const deps = await poppyDeps();
+  if (!deps) return;
+  const rows = await deps.db.select({ id: poppyAddedCompanies.id }).from(poppyAddedCompanies)
+    .where(eq(poppyAddedCompanies.userId, userId));
+  await Promise.all(rows.map((row) => forgetFor(deps, userId, row.id)));
 }

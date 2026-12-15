@@ -15,4 +15,14 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
   },
+  databaseHooks: {
+    user: {
+      delete: {
+        before: async (user) => {
+          const { forgetAllCompanies } = await import("./poppy/added-companies");
+          await forgetAllCompanies(user.id);
+        },
+      },
+    },
+  },
 });

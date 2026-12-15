@@ -73,7 +73,7 @@ export type PoppyPark = { status: "park"; act: "sign_in"; signInId: string; url:
 export type PoppyInternalAnswer<T> = PoppyToolResult<T> | PoppyPark;
 
 export type PoppyCompaniesData = {
-  added: Array<{ domain: string; addedAt: string; offers: PoppyOffers | null }>;
+  added: Array<{ domain: string; addedAt: string; offers: PoppyOffers | null; accounts: PoppyAccountSummary[] }>;
   waiting: Array<{ act: PoppyAct; domain: string; url: string }>;
   allowed: string[];
 };
@@ -87,6 +87,8 @@ export type PoppyAddView = {
   nonAscii: boolean;
 };
 
+export type PoppyAccountRow = PoppyAccountSummary & { name: string; signOutUnconfirmed: boolean };
+
 export type PoppyCompanyRow = {
   id: string;
   domain: string;
@@ -94,6 +96,7 @@ export type PoppyCompanyRow = {
   status: "added" | "proposed";
   addedAt: string | null;
   url: string;
+  accounts: PoppyAccountRow[];
 };
 
 export type PoppyStopReason = "reply" | "handoff" | "sign_in" | "closed" | "time_limit" | "text_limit" | "interrupted";

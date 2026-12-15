@@ -8,7 +8,7 @@ export default defineEventHandler(async (event) => {
   const deps = await poppyDeps();
   if (!deps) throw createError({ statusCode: 404, statusMessage: "Not Found" });
   const { id } = await getValidatedRouterParams(event, poppyRowParamsSchema.parse);
-  if (await forgetCompany(deps, userId, id) === "not_found") throw createError({ statusCode: 404, statusMessage: "Not Found" });
-  setResponseStatus(event, 204);
-  return null;
+  const outcome = await forgetCompany(deps, userId, id);
+  if (outcome === "not_found") throw createError({ statusCode: 404, statusMessage: "Not Found" });
+  return outcome;
 });

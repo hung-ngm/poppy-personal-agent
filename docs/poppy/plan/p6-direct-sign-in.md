@@ -707,7 +707,7 @@ The names are in the README section "Shared engine exports". These are the ones 
 
 34. Edit `app/pages/settings/companies.vue` and the `poppy_companies` tool. Under each Added Company, list its accounts with label (or "Account 1", "Account 2" by `signed_in_at`), scopes, and status. A signed-in account has a Sign out button. A signed-out account with retired tokens shows "Sign-out not confirmed by {Company}" and a Try again button that posts to the same route. `poppy_companies` returns `accounts: PoppyAccountSummary[]` on each entry of `added` in `PoppyCompaniesData`, so the model can pass `account`.
 
-- [ ] **Check.** `test/poppy/sign-out.test.ts` passes. Sign out revokes with `token_type_hint=refresh_token`, the assertion, and no proof. The Company User ID stays. The next request carries no `Authorization`. With the Mock's revoke endpoint down, the account is signed out here, the token stays retired, and a second Sign out with the endpoint up confirms it. Forget with the endpoint down still removes every row. `auth.$context` `internalAdapter.deleteUser` on an app user with two Added Companies revokes both at the Mock before the rows vanish.
+- [x] **Check.** `test/poppy/sign-out.test.ts` passes. Sign out revokes with `token_type_hint=refresh_token`, the assertion, and no proof. The Company User ID stays. The next request carries no `Authorization`. With the Mock's revoke endpoint down, the account is signed out here, the token stays retired, and a second Sign out with the endpoint up confirms it. Forget with the endpoint down still removes every row. `auth.$context` `internalAdapter.deleteUser` on an app user with two Added Companies revokes both at the Mock before the rows vanish.
 
 ### Step 11. Live smoke script
 

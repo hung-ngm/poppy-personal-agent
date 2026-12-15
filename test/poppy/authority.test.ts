@@ -23,6 +23,7 @@ const ACTS = [
   { name: "confirmAdd", file: "server/api/poppy/add/[id]/confirm.post.ts" },
   { name: "declineAdd", file: "server/api/poppy/add/[id]/decline.post.ts" },
   { name: "forgetCompany", file: "server/api/poppy/companies/[id].delete.ts" },
+  { name: "signOutAccount", file: "server/api/poppy/accounts/[id]/sign-out.post.ts" },
 ] as const;
 
 function functionBody(text: string, name: string): { start: number; end: number } {
@@ -44,10 +45,17 @@ describe("authority to add a Company", () => {
     expect(text).not.toContain("requireInternalRequest");
   });
 
-  it("keeps the login session and the three acts out of the internal API", () => {
+  it("keeps the login session and the acts out of the internal API", () => {
     const internal = filesUnder("server/api/internal");
     expect(internal.length).toBeGreaterThan(0);
-    expect(mentioning(internal, /LoginSessionUserId|requireLoginSessionUser|confirmAdd|declineAdd|forgetCompany/)).toEqual([]);
+    expect(mentioning(internal, /LoginSessionUserId|requireLoginSessionUser|confirmAdd|declineAdd|forgetCompany|signOutAccount|forgetAllCompanies/)).toEqual([]);
+  });
+
+  it("lets only the account deletion hook in server/utils/auth.ts import forgetAllCompanies", () => {
+    const files = filesUnder("server", "agent", "app", "shared", "scripts").filter((file) => /\.(ts|vue|mjs)$/.test(file));
+    expect(mentioning(files, /\bforgetAllCompanies\b/)).toEqual(["server/utils/auth.ts", ENGINE_FILE]);
+    expect(read("server/utils/auth.ts")).toMatch(/await import\("\.\/poppy\/added-companies"\)/);
+    expect(read("server/utils/auth.ts")).not.toMatch(/^import .*added-companies/m);
   });
 
   it("brands a login session user id in one place only", () => {

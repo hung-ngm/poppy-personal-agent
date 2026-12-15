@@ -82,7 +82,7 @@ describe("forgetCompany", () => {
     for (const rows of Object.values(before)) expect(rows.length).toBeGreaterThan(0);
     const bobBefore = await holdings(deps, bob);
 
-    expect(await forgetCompany(deps, asLoginSessionUser(alice), added.id)).toBe("forgotten");
+    expect(await forgetCompany(deps, asLoginSessionUser(alice), added.id)).toEqual({ signOutConfirmed: true });
 
     expect(await holdings(deps, alice)).toEqual({ conversations: [], sessions: [], keys: [], wireLog: [], waits: [], added: [] });
     const bobAfter = await holdings(deps, bob);

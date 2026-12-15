@@ -1,7 +1,7 @@
 import { and, asc, eq } from "drizzle-orm";
 import { poppyAccounts, poppyAddedCompanies, poppyCompanies, poppyKeys } from "../../db/schema/poppy";
 import type { AccountRow } from "../../db/schema/poppy";
-import type { PoppyAccountSummary } from "../../../shared/types/poppy";
+import type { PoppyAccountRow, PoppyAccountSummary } from "../../../shared/types/poppy";
 import type { PoppyDeps } from "./deps";
 import { openSecret, sealSecret } from "./kek";
 import { refreshGrant, revokeRefreshToken } from "./oauth";
@@ -208,4 +208,55 @@ export async function accountsFor(deps: PoppyDeps, userId: string, addedCompanyI
     .where(and(eq(poppyAccounts.userId, userId), eq(poppyAccounts.addedCompanyId, addedCompanyId)))
     .orderBy(asc(poppyAccounts.signedInAt));
   return rows.filter((row) => issuer === null || row.issuer === issuer).map(accountSummary);
+}
+
+export async function signOutAccount(deps: PoppyDeps, userId: string, accountId: string): Promise<{ confirmed: boolean } | null> {
+  const found = await deps.db.transaction(async (tx) => {
+    const [row] = await tx.select().from(poppyAccounts)
+      .where(and(eq(poppyAccounts.id, accountId), eq(poppyAccounts.userId, userId)))
+      .for("update");
+    if (!row) return false;
+    if (row.status === "signed_out" && row.refreshTokenCiphertext === null && row.dpopKeyId === null) return true;
+    const current = row.refreshTokenCiphertext === null
+      ? []
+      : [openSecret(row.refreshTokenCiphertext, accountContext("refresh_token_ciphertext", row.id))];
+    await tx.update(poppyAccounts)
+      .set({
+        status: "signed_out",
+        signedOutBy: row.status === "signed_out" ? row.signedOutBy : "user",
+        refreshTokenCiphertext: null,
+        retiredRefreshTokensCiphertext: sealRetired(row.id, [...readRetired(row), ...current]),
+        accessTokenCiphertext: null,
+        accessTokenType: null,
+        accessTokenObtainedAt: null,
+        accessTokenExpiresAt: null,
+        dpopKeyId: null,
+        refreshGeneration: row.refreshGeneration + 1,
+        updatedAt: new Date(deps.now()),
+      })
+      .where(eq(poppyAccounts.id, row.id));
+    if (row.dpopKeyId !== null) await tx.delete(poppyKeys).where(eq(poppyKeys.id, row.dpopKeyId));
+    if (row.status === "signed_in") console.info(`poppy.account.signed_out ${row.id} user`);
+    return true;
+  });
+  if (!found) return null;
+  const { remaining } = await revokeRetired(deps, accountId);
+  return { confirmed: remaining === 0 };
+}
+
+export async function accountsOfUser(deps: PoppyDeps, userId: string): Promise<Map<string, AccountRow[]>> {
+  const rows = await deps.db.select().from(poppyAccounts)
+    .where(eq(poppyAccounts.userId, userId))
+    .orderBy(asc(poppyAccounts.signedInAt), asc(poppyAccounts.id));
+  const byCompany = new Map<string, AccountRow[]>();
+  for (const row of rows) byCompany.set(row.addedCompanyId, [...(byCompany.get(row.addedCompanyId) ?? []), row]);
+  return byCompany;
+}
+
+export function accountRows(rows: readonly AccountRow[]): PoppyAccountRow[] {
+  return rows.map((row, index) => ({
+    ...accountSummary(row),
+    name: row.label ?? `Account ${index + 1}`,
+    signOutUnconfirmed: row.status === "signed_out" && row.retiredRefreshTokensCiphertext !== null,
+  }));
 }
