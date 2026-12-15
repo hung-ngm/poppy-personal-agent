@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { poppyAddedCompanies, poppyWireLog } from "../../server/db/schema/poppy";
 import { callApi, searchApi } from "../../server/utils/poppy/api-call";
 import type { PoppyDeps } from "../../server/utils/poppy/deps";
-import type { PoppyApiCallInput, PoppyInternalAnswer } from "../../shared/types/poppy";
+import type { PoppyApiCallInput, PoppyApprovalPark, PoppyInternalAnswer, PoppyPark } from "../../shared/types/poppy";
 import { expectNoViolations } from "./mock-company";
 import type { MockCompany, RecordedRequest } from "./mock-company";
 import { SHOP_PATH, SIGNED_IMAGE_URL } from "./mock-company/api";
@@ -72,7 +72,7 @@ function expectClean(result: unknown, companyUserId: string) {
   expect(json).not.toContain(companyUserId);
 }
 
-function ok<T>(result: PoppyInternalAnswer<T>) {
+function ok<T>(result: PoppyInternalAnswer<T, PoppyPark | PoppyApprovalPark>) {
   if (result.status !== "ok") throw new Error(`expected ok, got ${JSON.stringify(result)}`);
   return result;
 }

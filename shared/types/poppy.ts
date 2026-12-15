@@ -72,7 +72,9 @@ export type PoppySignInState = {
 
 export type PoppyPark = { status: "park"; act: "sign_in"; signInId: string; url: string };
 
-export type PoppyInternalAnswer<T> = PoppyToolResult<T> | PoppyPark;
+export type PoppyApprovalPark = { status: "park"; act: "approval"; operationRowId: string; url: string };
+
+export type PoppyInternalAnswer<T, P extends PoppyPark | PoppyApprovalPark = PoppyPark> = PoppyToolResult<T> | P;
 
 export type PoppyCompaniesData = {
   added: Array<{ domain: string; addedAt: string; offers: PoppyOffers | null; accounts: PoppyAccountSummary[] }>;
@@ -177,4 +179,64 @@ export type PoppyApiCallData = {
   bytes: number;
   truncated: boolean;
   resent: number;
+};
+
+export const OPERATION_STATES = [
+  "awaiting_approval", "approved", "performed", "declined", "expired", "unknown",
+] as const;
+export type OperationState = (typeof OPERATION_STATES)[number];
+export const FINAL_OPERATION_STATES = ["performed", "declined", "expired"] as const satisfies readonly OperationState[];
+
+export type OperationOutcome =
+  | "performed" | "declined_by_user" | "declined_by_company" | "expired" | "replaced" | "unknown";
+
+export type OperationModelView = {
+  id: string;
+  company: string;
+  state: OperationState;
+  expiresAt: string;
+  approvedAt: string | null;
+  approvalUrl: string | null;
+  replacedBy: string | null;
+  outcome: OperationOutcome | null;
+};
+
+export type TermsRow = { path: string; label: string; value: string };
+export type MoneyRow = { path: string; label: string; amount: string; currency: string };
+export type TermsChange = { path: string; label: string; before: string | null; after: string | null };
+
+export type ApprovalBlock = "expired" | "sign_in_required" | "operations_not_offered";
+
+export type ApprovalPageView = {
+  id: string;
+  state: OperationState;
+  company: { name: string; domain: string };
+  account: { label: string } | null;
+  summary: string | null;
+  termsRows: TermsRow[];
+  money: MoneyRow[];
+  termsJson: string;
+  revision: string;
+  expiresAt: string;
+  undo: "company_says_reversible" | "not_stated";
+  changes: TermsChange[];
+  replacedBy: string | null;
+  unknownAtCompany: { id: string; summaryFirstLine: string | null }[];
+  approval: { approvedAt: string; reference: string } | null;
+  outcome: { kind: OperationOutcome; reason: string | null; alternative: string | null } | null;
+  canApprove: boolean;
+  blockedBecause: ApprovalBlock | null;
+  checkAvailable: boolean;
+};
+
+export type ApprovalResult = { view: ApprovalPageView; settled: boolean };
+
+export type OperationListItem = {
+  id: string;
+  company: { name: string; domain: string };
+  summaryFirstLine: string | null;
+  state: OperationState;
+  updatedAt: string;
+  account: { label: string } | null;
+  checkAvailable: boolean;
 };

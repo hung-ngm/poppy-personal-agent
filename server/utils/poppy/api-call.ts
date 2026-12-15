@@ -6,7 +6,9 @@ import type {
   PoppyApiSearchData,
   PoppyApiSearchInput,
   PoppyCallScope,
+  PoppyApprovalPark,
   PoppyInternalAnswer,
+  PoppyPark,
   PoppyToolResult,
 } from "../../../shared/types/poppy";
 import { signInError } from "../../../shared/utils/poppy-sign-in";
@@ -355,7 +357,7 @@ function outcomeOf(deps: PoppyDeps, answer: CompanyAnswer): SendOutcome {
   return answer.type === "maybe_sent" ? { kind: "no_answer" } : { kind: "not_sent" };
 }
 
-export async function callApi(deps: PoppyDeps, scope: PoppyCallScope, input: PoppyApiCallInput): Promise<PoppyInternalAnswer<PoppyApiCallData>> {
+export async function callApi(deps: PoppyDeps, scope: PoppyCallScope, input: PoppyApiCallInput): Promise<PoppyInternalAnswer<PoppyApiCallData, PoppyPark | PoppyApprovalPark>> {
   const followUpKey = requestIdFor(deps.requestIdKey, scope, "follow_up");
   const followUp = await followUpStep(deps, scope.userId, followUpKey);
   if (followUp.kind === "park") return followUp.park;

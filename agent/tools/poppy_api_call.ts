@@ -29,6 +29,7 @@ export default defineTool({
     if (!scope) return notLinkedResult();
     const answer = await callPoppyApi(scope, input);
     if (answer.status !== "park") return answer;
+    if (answer.act === "approval") return { status: "needs_user", act: "approval", url: answer.url };
     const waited = await awaitUser(ctx, { act: "sign_in", id: answer.signInId, url: answer.url });
     if (waited !== "settled") return waited;
     const after = await callPoppyApi(scope, input);

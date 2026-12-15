@@ -5,6 +5,7 @@ import type {
   PoppyAccountSummary,
   PoppyAct,
   PoppyApiCallData,
+  PoppyApprovalPark,
   PoppyApiCallInput,
   PoppyApiSearchData,
   PoppyApiSearchInput,
@@ -16,6 +17,7 @@ import type {
   PoppyMessageStep,
   PoppyProposeResponse,
   PoppyInternalAnswer,
+  PoppyPark,
   PoppyReadRequest,
   PoppySignInState,
   PoppyToolResult,
@@ -128,8 +130,8 @@ export async function searchPoppyApi(scope: PoppyCallScope, input: PoppyApiSearc
   }, API_SEARCH_TIMEOUT_MS));
 }
 
-export async function callPoppyApi(scope: PoppyCallScope, input: PoppyApiCallInput): Promise<PoppyInternalAnswer<PoppyApiCallData>> {
-  return resultOf<PoppyInternalAnswer<PoppyApiCallData>>(() => companiesRoute("api/call", {
+export async function callPoppyApi(scope: PoppyCallScope, input: PoppyApiCallInput): Promise<PoppyInternalAnswer<PoppyApiCallData, PoppyPark | PoppyApprovalPark>> {
+  return resultOf<PoppyInternalAnswer<PoppyApiCallData, PoppyPark | PoppyApprovalPark>>(() => companiesRoute("api/call", {
     method: "POST",
     body: JSON.stringify({ ...scope, ...input }),
   }, API_CALL_TIMEOUT_MS), CALL_UNREACHABLE_MESSAGE, CALL_UNREACHABLE_MESSAGE);
