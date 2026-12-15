@@ -112,3 +112,10 @@ export function poppyConfig(env: NodeJS.ProcessEnv = process.env): Promise<Poppy
 export function isAllowedDomain(config: PoppyConfig, domain: string): boolean {
   return config.companyAllowlist.includes(domain.toLowerCase());
 }
+
+export const BLOCKED_DOMAIN = "printwithpoppy.com";
+
+export function isBlockedDomain(domain: string): boolean {
+  const host = domain.toLowerCase();
+  return host === BLOCKED_DOMAIN || host.endsWith(`.${BLOCKED_DOMAIN}`);
+}

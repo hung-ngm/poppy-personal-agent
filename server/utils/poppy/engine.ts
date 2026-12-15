@@ -1,5 +1,5 @@
 import type { CompanyRow } from "../../db/schema/poppy";
-import { isAllowedDomain } from "./config";
+import { isAllowedDomain, isBlockedDomain } from "./config";
 import type { PoppyDeps } from "./deps";
 import type { HttpMethod, SafeAnswer } from "./fetch";
 import type { SessionScope } from "./sessions";
@@ -141,6 +141,12 @@ function wireOutcome(answer: SafeAnswer) {
   }
 }
 
+function hostGate(deps: PoppyDeps, company: string, url: URL): "blocked" | "not_allowed" | null {
+  if (isBlockedDomain(url.hostname) || isBlockedDomain(company)) return "blocked";
+  if (!isAllowedDomain(deps.config, company) || !isAllowedDomain(deps.config, url.host)) return "not_allowed";
+  return null;
+}
+
 export async function companyRequest(deps: PoppyDeps, request: CompanyRequest): Promise<CompanyAnswer> {
   if (request.target) return { type: "refused", reason: "session_destination_unsupported" };
   if (request.approval !== undefined || request.extensions !== undefined) {
@@ -164,9 +170,10 @@ export async function companyRequest(deps: PoppyDeps, request: CompanyRequest): 
 
   let resends = 0;
   for (let attempt = 1; ; attempt++) {
-    if (!isAllowedDomain(deps.config, request.company)) {
-      await writeWireRow(deps, { ...row, outcome: "refused", status: null, errorCode: "not_allowed", attempt, durationMs: 0 });
-      return { type: "refused", reason: "not_allowed" };
+    const gate = hostGate(deps, request.company, rendered.url);
+    if (gate) {
+      await writeWireRow(deps, { ...row, outcome: "refused", status: null, errorCode: gate, attempt, durationMs: 0 });
+      return { type: "refused", reason: gate };
     }
 
     const started = deps.now();

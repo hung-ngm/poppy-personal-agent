@@ -118,6 +118,23 @@ describe("companyRequest discovery request", () => {
     expect(await rows()).toMatchObject([{ outcome: "refused", errorCode: "not_allowed", status: null }]);
   });
 
+  it("refuses a URL whose host is off the allowlist even when the Company is on it", async () => {
+    const { deps, sent, rows } = await engineWith([]);
+    expect(await companyRequest(deps, poppyJsonRequest({ url: { base: "https://auth.elsewhere.test/.well-known/oauth-authorization-server" } })))
+      .toEqual({ type: "refused", reason: "not_allowed" });
+    expect(sent).toEqual([]);
+    expect(await rows()).toMatchObject([{ outcome: "refused", errorCode: "not_allowed", origin: "https://auth.elsewhere.test" }]);
+  });
+
+  it("refuses printwithpoppy.com and its subdomains even when the allowlist names them", async () => {
+    const { deps, sent } = await engineWith([]);
+    deps.config = testConfig({ companyAllowlist: ["mock.test", "printwithpoppy.com", "shop.printwithpoppy.com"] });
+    for (const base of ["https://printwithpoppy.com/x", "https://shop.printwithpoppy.com/x"]) {
+      expect(await companyRequest(deps, poppyJsonRequest({ url: { base } }))).toEqual({ type: "refused", reason: "blocked" });
+    }
+    expect(sent).toEqual([]);
+  });
+
   it("logs a refusal from the safe fetcher", async () => {
     const { deps, rows } = await engineWith([{ type: "refused", reason: "private_address" }]);
     expect(await companyRequest(deps, poppyJsonRequest())).toEqual({ type: "refused", reason: "private_address" });

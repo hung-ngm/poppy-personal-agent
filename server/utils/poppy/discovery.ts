@@ -2,7 +2,7 @@ import { and, desc, eq, gt, inArray, or, sql } from "drizzle-orm";
 import { isIP } from "node:net";
 import { poppyAddedCompanies, poppyCompanies } from "../../db/schema/poppy";
 import type { CompanyMetadata, CompanyRow } from "../../db/schema/poppy";
-import { isAllowedDomain } from "./config";
+import { isAllowedDomain, isBlockedDomain } from "./config";
 import type { PoppyDeps } from "./deps";
 import { companyRequest } from "./engine";
 import type { CompanyAnswer, WireStep } from "./engine";
@@ -16,7 +16,6 @@ export type DiscoveryFailure =
 
 export type DiscoveryResult = { ok: true; company: CompanyRow } | { ok: false; code: DiscoveryFailure };
 
-export const BLOCKED_DOMAIN = "printwithpoppy.com";
 export const WELL_KNOWN_POPPY_PATH = "/.well-known/poppy.json";
 export const MAX_REDIRECTS = 3;
 export const CACHE_FLOOR_S = 60;
@@ -46,11 +45,6 @@ export function normalizeDomain(input: string): string | null {
   if (localhost) return Number(localhost[1]) <= 65_535 ? domain : null;
   if (!HOST_NAME.test(domain) || isIP(domain) !== 0) return null;
   return domain;
-}
-
-function isBlockedDomain(domain: string): boolean {
-  const host = domain.toLowerCase();
-  return host === BLOCKED_DOMAIN || host.endsWith(`.${BLOCKED_DOMAIN}`);
 }
 
 function schemeFor(deps: PoppyDeps, host: string): "https:" | "http:" {

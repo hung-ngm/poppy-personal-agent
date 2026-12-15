@@ -200,6 +200,13 @@ describe("discoverCompany documents", () => {
     expect(hostsRequested()).toContain("auth.mock.test/.well-known/oauth-authorization-server");
   });
 
+  it("never contacts an issuer whose host is off the allowlist", async () => {
+    const allowlist = TEST_ALLOWLIST.filter((domain) => domain !== "auth.mock.test");
+    const { deps, userId } = await proposed({ issuer: true }, { config: testConfig({ companyAllowlist: allowlist }) });
+    expect(await discoverCompany(deps, "mock.test", { fresh: false, userId })).toEqual({ ok: false, code: "issuer_unverified" });
+    expect(hostsRequested().filter((request) => request.startsWith("auth.mock.test"))).toEqual([]);
+  });
+
   it("returns domain_conflict when the issuer already belongs to another domain", async () => {
     const { deps, userId } = await proposed({ issuer: true });
     await deps.db.insert(poppyCompanies).values({
