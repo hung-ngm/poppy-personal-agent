@@ -27,7 +27,9 @@ const POPPY_NOT_CONFIGURED = "poppy_not_configured";
 
 export function poppyCallScope(ctx: Pick<ToolContext, "session" | "callId">): PoppyCallScope | undefined {
   const auth = ctx.session.auth.current;
-  if (auth?.principalType !== "user" || auth.authenticator !== CONNECT_USER_ISSUER) return undefined;
+  if (auth?.principalType !== "user" || auth.authenticator !== CONNECT_USER_ISSUER || auth.principalId.startsWith("eve:")) {
+    return undefined;
+  }
   return { userId: auth.principalId, eveSessionId: ctx.session.id, callId: ctx.callId };
 }
 
