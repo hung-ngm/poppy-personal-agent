@@ -115,11 +115,24 @@ describe("callApi checks", () => {
 });
 
 describe("callApi requests", () => {
+  it("refuses a path parameter that could leave its segment and sends nothing", async () => {
+    const { call, warm } = await setup();
+    const before = await warm();
+    for (const id of ["../admin", "../../poppy/conversations", "a\\b", "%2E%2E", "sku%2F1", "100%", ".", ".."]) {
+      expect(await call({ operation: "getProduct", params: { id } })).toEqual({
+        status: "error",
+        code: "invalid_arguments",
+        message: "The arguments do not fit the operation: params/id is not a usable path segment.",
+      });
+    }
+    expect(mock!.requests).toHaveLength(before);
+  });
+
   it("encodes a path parameter inside the server path", async () => {
     const { call } = await setup();
-    const result = ok(await call({ operation: "getProduct", params: { id: "../admin" } }));
+    const result = ok(await call({ operation: "getProduct", params: { id: "sku 1" } }));
     expect(result.data.httpStatus).toBe(404);
-    expect(shopRequests(mock!).map((request) => request.path)).toEqual(["/shop/products/..%2Fadmin"]);
+    expect(shopRequests(mock!).map((request) => request.path)).toEqual(["/shop/products/sku%201"]);
   });
 
   it("puts the answer in Company text within 8,000 characters and drops signed URL queries", async () => {

@@ -215,7 +215,7 @@ describe("companyRequest discovery request", () => {
 
   it("refuses a path param outside the id alphabet and sends nothing", async () => {
     const { deps, sent } = await engineWith([]);
-    for (const conversation of ["../x", "a/b", "", "x".repeat(257), "a?b"]) {
+    for (const conversation of ["../x", "a/b", "", "x".repeat(257), "a?b", "%2E%2E", "%2e%2E", ".%2E", "..%2F..%2Fpoppy", "a%2fb", "a%5Cb", "%25", "%252F"]) {
       expect(await companyRequest(deps, poppyJsonRequest({
         url: { base: "https://api.mock.test/c", path: "/{conversation}", params: { conversation } },
       }))).toEqual({ type: "refused", reason: "invalid_url" });
@@ -343,6 +343,32 @@ describe("companyRequest with a Session target", () => {
       expect(await get(base)).toEqual({ type: "refused", reason: "not_session_destination" });
     }
     expect(protocolRequests().map((request) => request.path)).toEqual(["/shop/products/sku-1"]);
+  });
+
+  it("refuses a URL under the API server that the operation's path template does not describe", async () => {
+    const { start, target, protocolRequests } = await sessionEngine();
+    const apiTarget = { ...await target(), apiOperation: { serverUrl: "https://api.mock.test/shop", pathTemplate: "/products/{id}" } };
+    const get = (path: string, params: Record<string, string> = {}) => start({
+      step: "api_call",
+      method: "GET",
+      url: { base: "https://api.mock.test/shop", path, params },
+      headers: {},
+      body: undefined,
+      target: apiTarget,
+    });
+    expect(await get("/orders")).toEqual({ type: "refused", reason: "not_session_destination" });
+    expect(await get("/products/{id}/reviews", { id: "sku-1" })).toEqual({ type: "refused", reason: "not_session_destination" });
+    expect(await get("/products")).toEqual({ type: "refused", reason: "not_session_destination" });
+    expect(await get("/{id}", { id: "products" })).toEqual({ type: "refused", reason: "not_session_destination" });
+    expect(protocolRequests()).toEqual([]);
+  });
+
+  it("refuses an API operation whose URL is a protocol endpoint", async () => {
+    const { start, target, protocolRequests } = await sessionEngine();
+    const apiTarget = { ...await target(), apiOperation: { serverUrl: "https://api.mock.test/poppy", pathTemplate: "/conversations" } };
+    expect(await start({ step: "api_call", url: { base: "https://api.mock.test/poppy", path: "/conversations" }, target: apiTarget }))
+      .toEqual({ type: "refused", reason: "not_session_destination" });
+    expect(protocolRequests()).toEqual([]);
   });
 
   it("starts one new Session after session_ended once and succeeds", async () => {

@@ -70,8 +70,11 @@ export const LONGEST_RETRY_AFTER_WAIT_MS = 5_000;
 export const RETRY_AFTER_DEFAULT_MS = 1_000;
 
 const BACKOFF_BASE_MS = [500, 1_000] as const;
-const PATH_PARAM_VALUE = /^(?=.{1,256}$)(?!\.{1,2}$)(?:[A-Za-z0-9_.!~*'()-]|%[0-9A-F]{2})+$/;
+const SEGMENT_VALUE = "(?:[A-Za-z0-9_.!~*'()-]|%(?!2[EF5]|5C)[0-9A-F]{2})+";
+const PATH_PARAM_VALUE = new RegExp(`^(?=.{1,256}$)(?!\\.{1,2}$)${SEGMENT_VALUE}$`);
 const PATH_PLACEHOLDER = /\{([A-Za-z0-9_.-]+)\}/g;
+const ENCODED_PLACEHOLDER = /%7B[A-Za-z0-9_.-]+%7D/;
+const REGEXP_SPECIAL = /[.*+?^${}()|[\]\\]/g;
 const HEADERS_THE_ENGINE_OWNS = /^(?:authorization|dpop|cookie|poppy-.*)$/i;
 
 export const KNOWN_ERROR_CODES: ReadonlySet<string> = new Set([
@@ -172,17 +175,62 @@ function isSessionDestination(destinations: readonly string[], url: URL): boolea
   });
 }
 
-function isApiDestination(operation: ApiOperationTarget | undefined, url: URL): boolean {
-  if (operation === undefined) return false;
-  let server: URL;
+export function endpointKey(url: URL): string {
+  return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+}
+
+export function isUnder(url: string, endpoint: string): boolean {
+  return url === endpoint || url.startsWith(`${endpoint}/`);
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function objects(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value) ? value.filter(isObject) : [];
+}
+
+export function protocolEndpoints(company: CompanyRow): string[] {
+  const { document } = company;
+  const listed: unknown[] = [];
+  for (const protocol of objects(isObject(document.agent) ? document.agent.protocols : undefined)) listed.push(protocol.endpoint);
+  if (isObject(document.tasks)) listed.push(document.tasks.endpoint);
+  if (isObject(document.web)) listed.push(document.web.browser_session_endpoint);
+  if (isObject(document.extensions)) {
+    for (const versions of Object.values(document.extensions)) for (const version of objects(versions)) listed.push(version.endpoint);
+  }
+  for (const [name, value] of Object.entries(company.metadata?.issuerMetadata ?? {})) if (name.endsWith("_endpoint")) listed.push(value);
+  const endpoints: string[] = [];
+  for (const entry of listed) {
+    if (typeof entry !== "string") continue;
+    try {
+      endpoints.push(endpointKey(new URL(entry)));
+    }
+    catch {
+      continue;
+    }
+  }
+  return endpoints;
+}
+
+function describedUrl(operation: ApiOperationTarget): { origin: string; path: RegExp } | undefined {
+  let described: URL;
   try {
-    server = new URL(operation.serverUrl);
+    described = new URL(operation.serverUrl);
   }
   catch {
-    return false;
+    return undefined;
   }
-  const basePath = server.pathname.replace(/\/+$/, "");
-  return url.origin === server.origin && (url.pathname === basePath || url.pathname.startsWith(`${basePath}/`));
+  described.pathname = described.pathname.replace(/\/+$/, "") + operation.pathTemplate;
+  const literals = described.pathname.split(ENCODED_PLACEHOLDER).map((literal) => literal.replace(REGEXP_SPECIAL, "\\$&"));
+  return { origin: described.origin, path: new RegExp(`^${literals.join(SEGMENT_VALUE)}$`) };
+}
+
+function isApiDestination(operation: ApiOperationTarget, company: CompanyRow, url: URL): boolean {
+  const described = describedUrl(operation);
+  if (described === undefined || url.origin !== described.origin || !described.path.test(url.pathname)) return false;
+  return !protocolEndpoints(company).some((endpoint) => isUnder(endpointKey(url), endpoint));
 }
 
 function usesAllowedScheme(deps: PoppyDeps, url: URL): boolean {
@@ -235,7 +283,10 @@ async function openSession(
 ): Promise<LiveSession | CompanyAnswer> {
   const { target } = request;
   const destinations = target.company.metadata?.sessionDestinations ?? [];
-  if (!isSessionDestination(destinations, url) && !isApiDestination(target.apiOperation, url)) return refuse("not_session_destination");
+  const destined = target.apiOperation === undefined
+    ? isSessionDestination(destinations, url)
+    : isApiDestination(target.apiOperation, target.company, url);
+  if (!destined) return refuse("not_session_destination");
   if (!usesAllowedScheme(deps, url)) return refuse("not_https");
   const version = implementedFor(target.company.metadata?.documentVersion ?? "");
   if (version === undefined) return refuse("no_compatible_version");

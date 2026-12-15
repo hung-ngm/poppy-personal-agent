@@ -1,7 +1,7 @@
 import type { CompanyRow } from "../../db/schema/poppy";
 import type { PoppyToolResult } from "../../../shared/types/poppy";
 import type { PoppyDeps } from "./deps";
-import { companyRequest } from "./engine";
+import { companyRequest, endpointKey, isUnder, protocolEndpoints } from "./engine";
 import { parseJsonStrict } from "./fetch";
 import type { HttpMethod } from "./fetch";
 import type { JsonSchema, SchemaDialect } from "./json-schema";
@@ -92,14 +92,6 @@ export function usesAllowedScheme(deps: PoppyDeps, url: URL): boolean {
   return url.protocol === "http:" && deps.config.loopbackEntry !== null && url.host === deps.config.loopbackEntry;
 }
 
-export function endpointKey(url: URL): string {
-  return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
-}
-
-export function isUnder(url: string, endpoint: string): boolean {
-  return url === endpoint || url.startsWith(`${endpoint}/`);
-}
-
 function indexTtlMs(cacheControl: string | null): number {
   const maxAge = cacheControl === null ? undefined : /(?:^|[,\s])max-age\s*=\s*"?(\d+)"?/i.exec(cacheControl)?.[1];
   const seconds = maxAge === undefined
@@ -167,29 +159,6 @@ function resolveServer(deps: PoppyDeps, server: JsonObject, documentUrl: URL): s
   if (!usesAllowedScheme(deps, url) || url.username !== "" || url.password !== "") return null;
   if (url.search !== "" || url.hash !== "" || /[?#]/.test(filled)) return null;
   return endpointKey(url);
-}
-
-export function protocolEndpoints(company: CompanyRow): string[] {
-  const { document } = company;
-  const listed: unknown[] = [];
-  for (const protocol of objects(isObject(document.agent) ? document.agent.protocols : undefined)) listed.push(protocol.endpoint);
-  if (isObject(document.tasks)) listed.push(document.tasks.endpoint);
-  if (isObject(document.web)) listed.push(document.web.browser_session_endpoint);
-  if (isObject(document.extensions)) {
-    for (const versions of Object.values(document.extensions)) for (const version of objects(versions)) listed.push(version.endpoint);
-  }
-  for (const [name, value] of Object.entries(company.metadata?.issuerMetadata ?? {})) if (name.endsWith("_endpoint")) listed.push(value);
-  const endpoints: string[] = [];
-  for (const entry of listed) {
-    if (typeof entry !== "string") continue;
-    try {
-      endpoints.push(endpointKey(new URL(entry)));
-    }
-    catch {
-      continue;
-    }
-  }
-  return endpoints;
 }
 
 function securityOf(requirements: unknown): { required: boolean; scopes: string[] } {

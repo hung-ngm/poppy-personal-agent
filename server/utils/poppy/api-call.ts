@@ -13,13 +13,13 @@ import { budgetCompanyText, COMPANY_TEXT_LIMIT, toCompanyText } from "./company-
 import { isAllowedDomain } from "./config";
 import type { PoppyDeps } from "./deps";
 import { discoverCompany, normalizeDomain } from "./discovery";
-import { companyRequest, retryAfterMs } from "./engine";
+import { companyRequest, endpointKey, isUnder, protocolEndpoints, retryAfterMs } from "./engine";
 import type { CompanyAnswer, SessionTarget, StoppedCode } from "./engine";
 import { parseJsonStrict } from "./fetch";
 import { idempotencyKeyFor, requestIdFor } from "./ids";
 import { cleanPath, MAX_PROBLEMS, renderSchema, validateValue } from "./json-schema";
 import type { SchemaDialect, SchemaProblem } from "./json-schema";
-import { endpointKey, findOperation, isUnder, loadApiIndex, protocolEndpoints, usesAllowedScheme } from "./openapi";
+import { findOperation, loadApiIndex, usesAllowedScheme } from "./openapi";
 import type { ApiIndex, ApiOperation } from "./openapi";
 import { decideAfterSend, SAFE_METHODS } from "./send-policy";
 import type { SendOutcome } from "./send-policy";
@@ -40,6 +40,7 @@ const CONTENT_TYPE = /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/;
 const JSON_CONTENT_TYPE = /^application\/(?:[a-z0-9.-]+\+)?json$/;
 const HEADER_VALUE = /^[\t\x20-\x7e]*$/;
 const PATH_PLACEHOLDER = /\{([A-Za-z0-9_.-]+)\}/g;
+const LEAVES_SEGMENT = /[/\\%]/;
 
 type ApiError = Extract<PoppyToolResult<never>, { status: "error" }>;
 type Added = { domain: string; added: AddedCompanyRow; company: CompanyRow };
@@ -191,7 +192,7 @@ function checkArguments(operation: ApiOperation, input: PoppyApiCallInput, diale
     const text = String(value);
     if (param.in === "path") {
       const encoded = encodeURIComponent(text);
-      if (text === "" || text === "." || text === "..") problem(path, "is not a usable path segment");
+      if (text === "" || text === "." || text === ".." || LEAVES_SEGMENT.test(text)) problem(path, "is not a usable path segment");
       else if (encoded.length > PATH_PARAM_LIMIT) problem(path, `must be at most ${PATH_PARAM_LIMIT} characters once encoded`);
       checked.pathParams[param.name] = encoded;
     }
