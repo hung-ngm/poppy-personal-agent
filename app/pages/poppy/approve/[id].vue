@@ -7,6 +7,9 @@ const route = useRoute();
 const id = computed(() => String(route.params.id));
 
 const { data: view, error, pending, refresh } = await useFetch<ApprovalPageView>(() => `/api/poppy/operations/${id.value}`);
+if (error.value?.statusCode === 404) {
+  throw createError({ statusCode: 404, statusMessage: "Not Found", fatal: true });
+}
 const { profile } = useProfile();
 
 const acting = ref<"approve" | "decline" | "check" | null>(null);
