@@ -1,0 +1,219 @@
+import { describe, expect, it } from "vitest";
+import { linkDisplay, MAX_LINKS, MAX_TITLE_CHARS, readMessageExtensions } from "../../server/utils/poppy/message-extensions";
+import { DISCLOSURES_EXTENSION, LINKS_EXTENSION, OPERATIONS_EXTENSION } from "../../server/utils/poppy/versions";
+
+const BOTH = [OPERATIONS_EXTENSION, LINKS_EXTENSION, DISCLOSURES_EXTENSION];
+const COMPANY = "mock.test";
+const PEANUTS = "Contains peanuts. Made in a facility that also processes tree nuts.";
+
+const companyMessage = (extensions: unknown, role = "company") => ({
+  id: "msg_1", role, author: { type: "agent" }, text: "Your order shipped.", extensions,
+});
+const withLinks = (...items: unknown[]) => companyMessage({ links: { items } });
+const withDisclosures = (...items: unknown[]) => companyMessage({ disclosures: { items } });
+const read = (message: unknown, declared = BOTH, loopbackEntry: string | null = null) =>
+  readMessageExtensions(message, declared, COMPANY, loopbackEntry);
+const hrefs = (message: unknown) => read(message).links.map((link) => link.href);
+
+describe("readMessageExtensions", () => {
+  it("reads valid links and disclosures in message order", () => {
+    const message = companyMessage({
+      links: { items: [
+        { url: "https://mock.test/orders/ord_1/tracking", title: "Tracking for order ord_1" },
+        { url: "https://mock.test/help/returns", title: "Return policy" },
+      ] },
+      disclosures: { items: [{ text: PEANUTS }] },
+    });
+    expect(read(message)).toEqual({
+      links: [
+        { title: "Tracking for order ord_1", domain: "mock.test", href: "https://mock.test/orders/ord_1/tracking", queryRemoved: false, display: "show" },
+        { title: "Return policy", domain: "mock.test", href: "https://mock.test/help/returns", queryRemoved: false, display: "show" },
+      ],
+      disclosures: [{ text: PEANUTS }],
+      droppedLinks: 0,
+      droppedDisclosures: 0,
+    });
+  });
+
+  it("reads only Company messages", () => {
+    const content = { links: { items: [{ url: "https://mock.test/a" }] }, disclosures: { items: [{ text: PEANUTS }] } };
+    for (const role of ["user", "operator", "Company"]) {
+      expect(read(companyMessage(content, role))).toEqual({ links: [], disclosures: [], droppedLinks: 0, droppedDisclosures: 0 });
+    }
+    const { role: _role, ...withoutRole } = companyMessage(content);
+    expect(read(withoutRole)).toMatchObject({ links: [], disclosures: [] });
+    expect(read(null)).toMatchObject({ links: [], disclosures: [] });
+    expect(read("text")).toMatchObject({ links: [], disclosures: [] });
+  });
+
+  it("ignores the content of a Poppy extension the Session did not declare", () => {
+    const message = companyMessage({ links: { items: [{ url: "https://mock.test/a" }] }, disclosures: { items: [{ text: PEANUTS }] } });
+    expect(read(message, [OPERATIONS_EXTENSION])).toEqual({ links: [], disclosures: [], droppedLinks: 0, droppedDisclosures: 0 });
+    expect(read(message, [LINKS_EXTENSION])).toMatchObject({ links: [{ href: "https://mock.test/a" }], disclosures: [] });
+    expect(read(message, [DISCLOSURES_EXTENSION])).toMatchObject({ links: [], disclosures: [{ text: PEANUTS }] });
+    expect(read(message, [{ name: "links", version: "2" }, { name: "disclosures", version: "2" }])).toMatchObject({ links: [], disclosures: [] });
+  });
+
+  it("ignores a value that is not an object with an items array, whole and uncounted", () => {
+    for (const value of [null, "x", [], { items: "x" }, { items: { url: "https://mock.test/a" } }, { list: [] }]) {
+      expect(read(companyMessage({ links: value, disclosures: value }))).toEqual({ links: [], disclosures: [], droppedLinks: 0, droppedDisclosures: 0 });
+    }
+    expect(read(companyMessage("not an object"))).toMatchObject({ links: [], disclosures: [] });
+  });
+
+  it("drops and counts a malformed item while its siblings survive", () => {
+    const links = read(withLinks(
+      { url: "https://mock.test/a" },
+      { title: "No url" },
+      { url: 7 },
+      "https://mock.test/b",
+      { url: "https://mock.test/c", title: 5 },
+      { url: "https://mock.test/d", title: "D" },
+    ));
+    expect(links.links.map((link) => link.href)).toEqual(["https://mock.test/a", "https://mock.test/d"]);
+    expect(links.droppedLinks).toBe(4);
+    const disclosures = read(withDisclosures({ text: "A" }, { text: 3 }, {}, "B", { text: "   " }, { text: "C" }));
+    expect(disclosures.disclosures).toEqual([{ text: "A" }, { text: "C" }]);
+    expect(disclosures.droppedDisclosures).toBe(4);
+  });
+
+  it("keeps only links whose URL parses", () => {
+    expect(read(withLinks({ url: "not a url" }, { url: "https://" }, { url: "https://mock.test/ok" }))).toMatchObject({
+      links: [{ href: "https://mock.test/ok" }], droppedLinks: 2,
+    });
+  });
+
+  it("keeps only https links", () => {
+    expect(read(withLinks(
+      { url: "http://mock.test/x" },
+      { url: "javascript:alert(1)" },
+      { url: "data:text/html,hi" },
+      { url: "ftp://mock.test/x" },
+      { url: "https://mock.test/ok" },
+    ))).toMatchObject({ links: [{ href: "https://mock.test/ok" }], droppedLinks: 4 });
+  });
+
+  it("drops links that carry a username or password", () => {
+    expect(read(withLinks({ url: "https://user@mock.test/x" }, { url: "https://user:pw@mock.test/x" }, { url: "https://:pw@mock.test/x" })))
+      .toMatchObject({ links: [], droppedLinks: 3 });
+  });
+
+  it("drops links to IP literals and private host names", () => {
+    expect(hrefs(withLinks(
+      { url: "https://127.0.0.1/x" },
+      { url: "https://10.0.0.5/x" },
+      { url: "https://2130706433/x" },
+      { url: "https://[::1]/x" },
+      { url: "https://localhost/x" },
+      { url: "https://localhost./x" },
+      { url: "https://shop.localhost/x" },
+      { url: "https://intranet.local/x" },
+      { url: "https://db.internal/x" },
+      { url: "https://intranet/x" },
+    ))).toEqual([]);
+  });
+
+  it("keeps the local development loopback entry and nothing else on loopback", () => {
+    const message = withLinks({ url: "https://localhost:4010/orders/ord_1/tracking" }, { url: "https://localhost:4011/x" }, { url: "https://localhost/x" });
+    expect(readMessageExtensions(message, BOTH, "localhost:4010", "localhost:4010").links)
+      .toEqual([{ title: null, domain: "localhost", href: "https://localhost:4010/orders/ord_1/tracking", queryRemoved: false, display: "show" }]);
+    expect(readMessageExtensions(message, BOTH, "localhost:4010", null).links).toEqual([]);
+  });
+
+  it("removes the query and the fragment and records that it did", () => {
+    expect(read(withLinks(
+      { url: "https://mock.test/track?token=abc#top" },
+      { url: "https://mock.test/a#section" },
+      { url: "https://mock.test/b?" },
+      { url: "https://mock.test/c" },
+    )).links.map(({ href, queryRemoved }) => [href, queryRemoved])).toEqual([
+      ["https://mock.test/track", true],
+      ["https://mock.test/a", true],
+      ["https://mock.test/b", true],
+      ["https://mock.test/c", false],
+    ]);
+  });
+
+  it("gives the domain in its ASCII form so a look-alike shows as punycode", () => {
+    const [link] = read(withLinks({ url: "https://M\u043Eck.test/x", title: "Mock" })).links;
+    expect(link).toBeUndefined();
+    const [plain] = read(withLinks({ url: "https://Shop.MOCK.test:443/x" })).links;
+    expect(plain).toMatchObject({ domain: "shop.mock.test", href: "https://shop.mock.test/x", display: "show" });
+    const [idn] = readMessageExtensions(withLinks({ url: "https://b\u00FCcher.example/x" }), BOTH, "b\u00FCcher.example").links;
+    expect(idn).toMatchObject({ domain: "xn--bcher-kva.example", display: "show" });
+  });
+
+  it("trims a title, removes controls and bidirectional overrides, and collapses whitespace", () => {
+    const titles = read(withLinks(
+      { url: "https://mock.test/a", title: "  Return\u202E policy\u2066  " },
+      { url: "https://mock.test/b", title: "Line\none\t\ttwo\u0007 \u0000end" },
+      { url: "https://mock.test/c", title: "\u202A\u202B\u202C\u202D\u2067\u2068\u2069" },
+      { url: "https://mock.test/d", title: "" },
+      { url: "https://mock.test/e" },
+    )).links.map((link) => link.title);
+    expect(titles).toEqual(["Return policy", "Line one two end", null, null, null]);
+  });
+
+  it("cuts a title to the limit", () => {
+    const [link] = read(withLinks({ url: "https://mock.test/a", title: "t".repeat(MAX_TITLE_CHARS + 50) })).links;
+    expect(link!.title).toHaveLength(MAX_TITLE_CHARS);
+  });
+
+  it("removes a link the display policy drops and counts it", () => {
+    expect(read(withLinks({ url: "https://xn--mck-tdd.test/x" }, { url: "https://mock.test/ok" }))).toMatchObject({
+      links: [{ href: "https://mock.test/ok" }], droppedLinks: 1,
+    });
+  });
+
+  it("keeps the first twelve remaining links in message order", () => {
+    const items = [{ url: "http://mock.test/unsafe" }, ...Array.from({ length: 30 }, (_, index) => ({ url: `https://mock.test/${index}` }))];
+    const result = read(withLinks(...items));
+    expect(result.links.map((link) => link.href)).toEqual(Array.from({ length: MAX_LINKS }, (_, index) => `https://mock.test/${index}`));
+    expect(result.droppedLinks).toBe(31 - MAX_LINKS);
+  });
+
+  it("removes controls and overrides from a disclosure, trims it, and keeps the rest whole", () => {
+    const long = `${"Contains milk. ".repeat(600)}End.`;
+    const result = read(withDisclosures(
+      { text: "  Contains\u202E milk.\u0007\nMay contain soy.  " },
+      { text: "<img src=x onerror=alert(1)> Contains milk." },
+      { text: long },
+    ));
+    expect(result.disclosures).toEqual([
+      { text: "Contains milk.\nMay contain soy." },
+      { text: "<img src=x onerror=alert(1)> Contains milk." },
+      { text: long.trim() },
+    ]);
+  });
+});
+
+describe("linkDisplay", () => {
+  const domains = ["mock.test", "help.mock.test", "elsewhere.example", "mock.test.evil.example", "notmock.test", "xn--mck-tdd.test", "carrier.example"];
+
+  it("always shows a link on the Company's own domain", () => {
+    for (const title of [null, "Tracking", "Another Company's page"]) {
+      expect(linkDisplay({ domain: COMPANY, title }, COMPANY)).toBe("show");
+    }
+  });
+
+  it("never shows a link that is neither the Company's domain nor below it", () => {
+    for (const domain of domains.filter((name) => name !== COMPANY && !name.endsWith(`.${COMPANY}`))) {
+      expect(linkDisplay({ domain, title: "Mock Company return policy" }, COMPANY)).not.toBe("show");
+    }
+  });
+
+  it("shows a subdomain of the Company's domain", () => {
+    expect(linkDisplay({ domain: "help.mock.test", title: null }, COMPANY)).toBe("show");
+  });
+
+  it("marks a link on another domain, such as a carrier's tracking page", () => {
+    expect(linkDisplay({ domain: "carrier.example", title: "Track your parcel" }, COMPANY)).toBe("show_marked");
+    expect(linkDisplay({ domain: "mock.test.evil.example", title: null }, COMPANY)).toBe("show_marked");
+  });
+
+  it("drops a punycode domain that is not the Company's", () => {
+    expect(linkDisplay({ domain: "xn--mck-tdd.test", title: "Mock Company" }, COMPANY)).toBe("drop");
+    expect(linkDisplay({ domain: "shop.xn--mck-tdd.test", title: null }, COMPANY)).toBe("drop");
+    expect(linkDisplay({ domain: "xn--bcher-kva.example", title: null }, "xn--bcher-kva.example")).toBe("show");
+  });
+});
