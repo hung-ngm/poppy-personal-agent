@@ -1,7 +1,326 @@
+import { createHmac } from "node:crypto";
+import { and, desc, eq, inArray, isNull, lte } from "drizzle-orm";
+import { poppyOperations, poppyWaits } from "../../db/schema/poppy";
+import type { OperationRowRecord } from "../../db/schema/poppy";
+import { FINAL_OPERATION_STATES } from "../../../shared/types/poppy";
+import type { OperationState } from "../../../shared/types/poppy";
+import type { PoppyDb, PoppyDeps } from "./deps";
+import type { ApiOperationTarget, CompanyUrl } from "./engine";
+import { newLocalId } from "./ids";
+import { deriveSubkey, openSecret, sealSecret } from "./kek";
+import type { JsonObject, JsonValue, OperationChallenge } from "./operation-challenge";
+import { OPERATION_EVENTS, OperationConflictError } from "./operation-states";
+import type { OperationEvent } from "./operation-states";
 import { OPERATIONS_EXTENSION, serializeExtensionsHeader } from "./versions";
 
+export type OperationRowId = string & { readonly __brand: "OperationRowId" };
+export type OperationRow = Omit<OperationRowRecord, "id"> & { id: OperationRowId };
+
+export type StoredRequest = {
+  method: string;
+  url: string;
+  headers: readonly [string, string][];
+  body: Uint8Array | null;
+  companyUrl: CompanyUrl;
+  apiOperation: ApiOperationTarget;
+};
+
+export const EXPIRY_MARGIN_MS = 10_000;
+export const DIGEST_SUBKEY_INFO = "poppy/operations/request-digest";
+
+export const RESEND_HEADERS = ["content-type", "accept", "accept-language", "content-language"] as const;
+const RESERVED_HEADERS = new Set(["authorization", "dpop", "idempotency-key", "cookie", "host", "content-length", "connection", "transfer-encoding"]);
 const OPERATIONS_MEMBER = serializeExtensionsHeader([OPERATIONS_EXTENSION]);
+const LIVE_STATES = ["awaiting_approval", "approved", "unknown"] as const satisfies readonly OperationState[];
+const HOLD_ORDER: Record<string, number> = { unknown: 0, approved: 1, awaiting_approval: 2 };
+const FINAL = new Set<OperationState>(FINAL_OPERATION_STATES);
 
 export function offersOperations(sessionValue: string): boolean {
   return sessionValue.split(",").some((member) => member.trim() === OPERATIONS_MEMBER);
+}
+
+export function isReservedHeader(name: string): boolean {
+  const lower = name.toLowerCase();
+  return lower.startsWith("poppy-") || RESERVED_HEADERS.has(lower);
+}
+
+export function resendHeaders(headers: Record<string, string>, modelHeaders: readonly string[]): [string, string][] {
+  const kept = new Set<string>([...RESEND_HEADERS, ...modelHeaders.map((name) => name.toLowerCase())]);
+  return Object.entries(headers)
+    .map(([name, value]): [string, string] => [name.toLowerCase(), value])
+    .filter(([name]) => kept.has(name) && !isReservedHeader(name))
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+export function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (typeof value === "object" && value !== null) {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+const contextOf = (rowId: string, column: string) => `poppy_operations.${column}:${rowId}`;
+
+function sealColumn(rowId: OperationRowId, column: string, plain: Uint8Array): string {
+  return sealSecret(Buffer.from(plain).toString("base64url"), contextOf(rowId, column));
+}
+
+function openColumn(rowId: OperationRowId, column: string, sealed: string): Uint8Array {
+  return new Uint8Array(Buffer.from(openSecret(sealed, contextOf(rowId, column)), "base64url"));
+}
+
+const utf8 = (text: string) => new Uint8Array(Buffer.from(text, "utf8"));
+const text = (bytes: Uint8Array) => Buffer.from(bytes).toString("utf8");
+
+function lengthPrefixed(part: Uint8Array): Buffer {
+  const length = Buffer.alloc(8);
+  length.writeBigUInt64BE(BigInt(part.length));
+  return Buffer.concat([length, part]);
+}
+
+export function requestDigest(request: Pick<StoredRequest, "method" | "url" | "body">): string {
+  const body = request.body ?? new Uint8Array(0);
+  return createHmac("sha256", deriveSubkey(DIGEST_SUBKEY_INFO))
+    .update(Buffer.concat([lengthPrefixed(utf8(request.method)), lengthPrefixed(utf8(request.url)), lengthPrefixed(body)]))
+    .digest("base64url");
+}
+
+type StoredTarget = { url: string; companyUrl: CompanyUrl; apiOperation: ApiOperationTarget };
+
+function sealedRequestColumns(id: OperationRowId, request: StoredRequest) {
+  const target: StoredTarget = { url: request.url, companyUrl: request.companyUrl, apiOperation: request.apiOperation };
+  return {
+    requestMethod: request.method,
+    requestUrlSealed: sealColumn(id, "request_url_sealed", utf8(JSON.stringify(target))),
+    requestHeadersSealed: sealColumn(id, "request_headers_sealed", utf8(JSON.stringify(request.headers))),
+    requestBodySealed: request.body === null ? null : sealColumn(id, "request_body_sealed", request.body),
+    requestDigest: requestDigest(request),
+  };
+}
+
+export function openStoredRequest(row: OperationRow): StoredRequest {
+  const target = JSON.parse(text(openColumn(row.id, "request_url_sealed", row.requestUrlSealed))) as StoredTarget;
+  const headers = JSON.parse(text(openColumn(row.id, "request_headers_sealed", row.requestHeadersSealed))) as [string, string][];
+  return {
+    method: row.requestMethod,
+    url: target.url,
+    headers,
+    body: row.requestBodySealed === null ? null : openColumn(row.id, "request_body_sealed", row.requestBodySealed),
+    companyUrl: target.companyUrl,
+    apiOperation: target.apiOperation,
+  };
+}
+
+export function openTerms(row: OperationRow): JsonObject {
+  return JSON.parse(text(openColumn(row.id, "terms_sealed", row.termsSealed))) as JsonObject;
+}
+
+export function openSummary(row: OperationRow): string | null {
+  return row.summarySealed === null ? null : text(openColumn(row.id, "summary_sealed", row.summarySealed));
+}
+
+export function openOutcomeBody(row: OperationRow): Uint8Array | null {
+  return row.outcomeBodySealed === null ? null : openColumn(row.id, "outcome_body_sealed", row.outcomeBodySealed);
+}
+
+type Executor = Pick<PoppyDb, "select" | "update" | "insert">;
+
+const asRow = (record: OperationRowRecord) => record as OperationRow;
+
+function eventColumns(id: OperationRowId, event: OperationEvent, now: Date) {
+  const columns: Partial<OperationRowRecord> = {};
+  switch (event.kind) {
+    case "user_approved":
+      columns.approver = event.approval.approver;
+      columns.approvedAt = new Date(event.approval.approvedAt * 1_000);
+      columns.inputType = event.approval.inputType;
+      columns.reference = event.approval.reference;
+      columns.idempotencyKey = event.idempotencyKey;
+      break;
+    case "outcome_lost":
+      columns.unknownReason = event.reason;
+      break;
+    case "company_performed":
+    case "company_declined":
+    case "company_replaced":
+    case "resend_performed":
+    case "resend_declined":
+      columns.outcomeStatus = event.outcome.status;
+      columns.outcomeBodySealed = sealColumn(id, "outcome_body_sealed", event.outcome.body);
+      break;
+    default:
+      break;
+  }
+  if (FINAL.has(OPERATION_EVENTS[event.kind].to)) columns.settledAt = now;
+  return columns;
+}
+
+async function readRow(db: Executor, id: string): Promise<OperationRow | null> {
+  const [row] = await db.select().from(poppyOperations).where(eq(poppyOperations.id, id)).limit(1);
+  return row ? asRow(row) : null;
+}
+
+async function applyEventWith(db: Executor, now: Date, id: OperationRowId, event: OperationEvent): Promise<OperationRow> {
+  const { from, to } = OPERATION_EVENTS[event.kind];
+  const owner = event.kind === "user_approved" || event.kind === "user_declined" ? eq(poppyOperations.userId, event.userId) : undefined;
+  const [moved] = await db
+    .update(poppyOperations)
+    .set({ state: to, lastEvent: event.kind, ...eventColumns(id, event, now), updatedAt: now })
+    .where(and(eq(poppyOperations.id, id), eq(poppyOperations.state, from), owner))
+    .returning();
+  if (moved) return asRow(moved);
+  const current = await readRow(db, id);
+  throw new OperationConflictError(current?.state ?? from);
+}
+
+export async function applyOperationEvent(deps: PoppyDeps, id: OperationRowId, event: OperationEvent): Promise<OperationRow> {
+  return applyEventWith(deps.db, new Date(deps.now()), id, event);
+}
+
+export type RecordChallengeInput = {
+  userId: string;
+  addedCompanyId: string;
+  accountId: string | null;
+  sessionId: string;
+  request: StoredRequest;
+  challenge: OperationChallenge;
+};
+
+export type RecordChallengeResult =
+  | { kind: "awaiting"; row: OperationRow }
+  | { kind: "in_flight"; row: OperationRow }
+  | { kind: "held"; unknownRow: OperationRow }
+  | { kind: "invalid"; code: "company_protocol_error" };
+
+function termsJson(terms: JsonObject | JsonValue): string {
+  return canonicalJson(terms);
+}
+
+async function insertChallengeRow(db: Executor, input: RecordChallengeInput, supersedesId: string | null): Promise<OperationRow> {
+  const id = newLocalId("opr") as OperationRowId;
+  const [row] = await db.insert(poppyOperations).values({
+    id,
+    userId: input.userId,
+    addedCompanyId: input.addedCompanyId,
+    accountId: input.accountId,
+    sessionId: input.sessionId,
+    supersedesId,
+    operationId: input.challenge.operationId,
+    revision: input.challenge.revision,
+    expiresAt: input.challenge.expiresAt,
+    termsSealed: sealColumn(id, "terms_sealed", utf8(termsJson(input.challenge.terms))),
+    summarySealed: input.challenge.summary === null ? null : sealColumn(id, "summary_sealed", utf8(input.challenge.summary)),
+    ...sealedRequestColumns(id, input.request),
+  }).returning();
+  return asRow(row!);
+}
+
+async function recordOnce(deps: PoppyDeps, input: RecordChallengeInput): Promise<RecordChallengeResult> {
+  const now = new Date(deps.now());
+  return deps.db.transaction(async (tx) => {
+    const [found] = await tx.select().from(poppyOperations).where(and(
+      eq(poppyOperations.userId, input.userId),
+      eq(poppyOperations.addedCompanyId, input.addedCompanyId),
+      eq(poppyOperations.operationId, input.challenge.operationId),
+      inArray(poppyOperations.state, LIVE_STATES),
+    )).limit(1).for("update");
+    if (!found) return { kind: "awaiting", row: await insertChallengeRow(tx, input, null) };
+    const live = asRow(found);
+    if (live.state === "unknown") return { kind: "held", unknownRow: live };
+    if (live.state === "approved") return { kind: "in_flight", row: live };
+    if (live.revision === input.challenge.revision) {
+      return termsJson(openTerms(live)) === termsJson(input.challenge.terms)
+        ? { kind: "awaiting", row: live }
+        : { kind: "invalid", code: "company_protocol_error" };
+    }
+    await applyEventWith(tx, now, live.id, { kind: "superseded" });
+    const row = await insertChallengeRow(tx, input, live.id);
+    await tx.update(poppyWaits).set({ rowId: row.id }).where(and(eq(poppyWaits.act, "approval"), eq(poppyWaits.rowId, live.id)));
+    return { kind: "awaiting", row };
+  });
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  for (let cause: unknown = error; cause; cause = (cause as { cause?: unknown }).cause) {
+    if ((cause as { code?: unknown }).code === "23505") return true;
+  }
+  return false;
+}
+
+export async function recordOperationChallenge(deps: PoppyDeps, input: RecordChallengeInput): Promise<RecordChallengeResult> {
+  try {
+    return await recordOnce(deps, input);
+  }
+  catch (error) {
+    if (!isUniqueViolation(error)) throw error;
+    return recordOnce(deps, input);
+  }
+}
+
+export async function findHold(deps: PoppyDeps, input: {
+  userId: string; addedCompanyId: string; accountId: string | null; digest: string;
+}): Promise<OperationRow | null> {
+  const rows = await deps.db.select().from(poppyOperations).where(and(
+    eq(poppyOperations.userId, input.userId),
+    eq(poppyOperations.addedCompanyId, input.addedCompanyId),
+    input.accountId === null ? isNull(poppyOperations.accountId) : eq(poppyOperations.accountId, input.accountId),
+    eq(poppyOperations.requestDigest, input.digest),
+    inArray(poppyOperations.state, LIVE_STATES),
+  ));
+  rows.sort((a, b) => HOLD_ORDER[a.state]! - HOLD_ORDER[b.state]! || b.createdAt.getTime() - a.createdAt.getTime());
+  return rows[0] ? asRow(rows[0]) : null;
+}
+
+async function applyQuietly(deps: PoppyDeps, id: OperationRowId, event: OperationEvent): Promise<void> {
+  try {
+    await applyOperationEvent(deps, id, event);
+  }
+  catch (error) {
+    if (!(error instanceof OperationConflictError)) throw error;
+  }
+}
+
+export async function sweepOperations(deps: PoppyDeps, userId: string): Promise<void> {
+  const now = deps.now();
+  const lapsing = await deps.db.select({ id: poppyOperations.id }).from(poppyOperations).where(and(
+    eq(poppyOperations.userId, userId),
+    eq(poppyOperations.state, "awaiting_approval"),
+    lte(poppyOperations.expiresAt, new Date(now + EXPIRY_MARGIN_MS)),
+  ));
+  const stale = await deps.db.select({ id: poppyOperations.id }).from(poppyOperations).where(and(
+    eq(poppyOperations.userId, userId),
+    eq(poppyOperations.state, "approved"),
+    lte(poppyOperations.leaseUntil, new Date(now)),
+  ));
+  for (const { id } of lapsing) await applyQuietly(deps, id as OperationRowId, { kind: "lapsed" });
+  for (const { id } of stale) await applyQuietly(deps, id as OperationRowId, { kind: "outcome_lost", reason: "stale_lease" });
+}
+
+export async function readOperationForUser(deps: PoppyDeps, userId: string, id: string): Promise<OperationRow | null> {
+  const row = await readRow(deps.db, id);
+  return row && row.userId === userId ? row : null;
+}
+
+export type OperationListFilter = { limit?: number; addedCompanyId?: string; states?: readonly OperationState[] };
+
+export const OPERATION_LIST_LIMIT = 50;
+
+export async function listOperations(deps: PoppyDeps, userId: string, filter: OperationListFilter = {}): Promise<OperationRow[]> {
+  const rows = await deps.db.select().from(poppyOperations).where(and(
+    eq(poppyOperations.userId, userId),
+    filter.addedCompanyId === undefined ? undefined : eq(poppyOperations.addedCompanyId, filter.addedCompanyId),
+    filter.states === undefined ? undefined : inArray(poppyOperations.state, [...filter.states]),
+  )).orderBy(desc(poppyOperations.updatedAt), desc(poppyOperations.id)).limit(filter.limit ?? OPERATION_LIST_LIMIT);
+  return rows.map(asRow);
+}
+
+export async function headOf(deps: PoppyDeps, row: OperationRow): Promise<OperationRow> {
+  let head = row;
+  for (;;) {
+    const [next] = await deps.db.select().from(poppyOperations).where(eq(poppyOperations.supersedesId, head.id)).limit(1);
+    if (!next) return head;
+    head = asRow(next);
+  }
 }
