@@ -31,7 +31,14 @@ import { findOperation, loadApiIndex, usesAllowedScheme } from "./openapi";
 import type { ApiIndex, ApiOperation } from "./openapi";
 import { decideAfterSend, SAFE_METHODS } from "./send-policy";
 import type { SendOutcome } from "./send-policy";
-import { declaredExtensionsFor, OPERATIONS_EXTENSION } from "./versions";
+import { declaredExtensionsFor, implementedFor, OPERATIONS_EXTENSION } from "./versions";
+import { parseApprovalRequired } from "./operation-challenge";
+import {
+  findHold, isReservedHeader, offersOperations, recordOperationChallenge, requestDigest, resendHeaders, sweepOperations,
+} from "./operations";
+import type { OperationRow, StoredRequest } from "./operations";
+import { ensureSession } from "./sessions";
+import { actPageUrl } from "./waits";
 
 export const SEARCH_LIMIT = 20;
 export const LISTING_SUMMARY_LIMIT = 100;
@@ -52,6 +59,7 @@ const PATH_PLACEHOLDER = /\{([A-Za-z0-9_.-]+)\}/g;
 const LEAVES_SEGMENT = /[/\\%]/;
 
 type ApiError = Extract<PoppyToolResult<never>, { status: "error" }>;
+type PoppyApiCallResult = PoppyInternalAnswer<PoppyApiCallData, PoppyPark | PoppyApprovalPark>;
 type Added = { domain: string; added: AddedCompanyRow; company: CompanyRow };
 type Checked = { pathParams: Record<string, string>; query: Record<string, string>; headers: Record<string, string>; body: string | undefined };
 
@@ -328,9 +336,6 @@ function answeredResult(
     const name = (company.extension ?? "").replace(EXTENSION_UNSAFE, "").slice(0, 100) || "unnamed";
     return apiError("extension_required", `The Company needs the Poppy extension ${name}, which this deployment does not support yet.`);
   }
-  if (company.code === "approval_required") {
-    return apiError("approval_required", "This needs the user's Approval, which this deployment does not support yet.");
-  }
 
   const contentType = contentTypeOf(headers);
   const text = answerText(contentType, body);
@@ -364,6 +369,56 @@ function listsOperations(company: CompanyRow): boolean {
     name === OPERATIONS_EXTENSION.name && version === OPERATIONS_EXTENSION.version);
 }
 
+function company403(answer: Extract<CompanyAnswer, { type: "answered" }>): string | null {
+  return bodyError(answer.body).code;
+}
+
+function approvalPark(deps: PoppyDeps, row: OperationRow): PoppyApprovalPark {
+  return { status: "park", act: "approval", operationRowId: row.id, url: actPageUrl(deps.config, "approval", row.id) };
+}
+
+async function challengeResult(deps: PoppyDeps, input: {
+  scope: PoppyCallScope;
+  target: SessionTarget;
+  accountId: string | null;
+  stored: StoredRequest;
+  answer: Extract<CompanyAnswer, { type: "answered" }>;
+}): Promise<PoppyApiCallResult> {
+  const version = implementedFor(input.target.company.metadata?.documentVersion ?? "");
+  if (version === undefined) return apiError("company_protocol_error", UNDECLARED_APPROVAL);
+  const session = await ensureSession(deps, { ...input.target.scope, accountId: input.accountId }, version);
+  if (!offersOperations(session.poppyExtensions)) return apiError("company_protocol_error", UNDECLARED_APPROVAL);
+  let parsedBody: unknown;
+  try {
+    parsedBody = parseJsonStrict(input.answer.body);
+  }
+  catch {
+    return apiError("company_operation_invalid", INVALID_OPERATION);
+  }
+  const challenge = parseApprovalRequired(input.answer.status, parsedBody);
+  if (challenge === "invalid" || challenge === "not_a_challenge") return apiError("company_operation_invalid", INVALID_OPERATION);
+  const recorded = await recordOperationChallenge(deps, {
+    userId: input.scope.userId,
+    addedCompanyId: input.target.scope.addedCompanyId,
+    accountId: input.accountId,
+    sessionId: session.id,
+    request: input.stored,
+    challenge,
+  });
+  switch (recorded.kind) {
+    case "awaiting":
+    case "in_flight":
+      return approvalPark(deps, recorded.row);
+    case "held":
+      return { status: "unknown_outcome", reference: recorded.unknownRow.id };
+    case "invalid":
+      return apiError("company_protocol_error", "The Company changed the terms of an Operation without a new revision. Nothing was recorded.");
+  }
+}
+
+const UNDECLARED_APPROVAL = "The Company asked for an Approval in a Session that did not declare the Operations extension. Nothing was recorded.";
+const INVALID_OPERATION = "The Company asked for an Approval with an Operation this deployment cannot read. Nothing was recorded.";
+
 function outcomeOf(deps: PoppyDeps, answer: CompanyAnswer): SendOutcome {
   if (answer.type === "answered") {
     return { kind: "answered", status: answer.status, retryAfterMs: retryAfterMs(answer.headers.get("retry-after"), deps.now()) ?? null };
@@ -371,7 +426,7 @@ function outcomeOf(deps: PoppyDeps, answer: CompanyAnswer): SendOutcome {
   return answer.type === "maybe_sent" ? { kind: "no_answer" } : { kind: "not_sent" };
 }
 
-export async function callApi(deps: PoppyDeps, scope: PoppyCallScope, input: PoppyApiCallInput): Promise<PoppyInternalAnswer<PoppyApiCallData, PoppyPark | PoppyApprovalPark>> {
+export async function callApi(deps: PoppyDeps, scope: PoppyCallScope, input: PoppyApiCallInput): Promise<PoppyApiCallResult> {
   const followUpKey = requestIdFor(deps.requestIdKey, scope, "follow_up");
   const followUp = await followUpStep(deps, scope.userId, followUpKey);
   if (followUp.kind === "park") return followUp.park;
@@ -390,9 +445,12 @@ export async function callApi(deps: PoppyDeps, scope: PoppyCallScope, input: Pop
     const listed = checked.map((problem) => `${problem.path === "" ? "value" : problem.path} ${problem.problem}`).join("; ");
     return apiError("invalid_arguments", `The arguments do not fit the operation: ${listed}.`);
   }
-  if (!requestUrl(deps, operation, checked, protocolEndpoints(added.company))) {
+  const url = requestUrl(deps, operation, checked, protocolEndpoints(added.company));
+  if (!url) {
     return apiError("invalid_arguments", "The parameters would send the request outside the operation's address.");
   }
+  const modelHeaders = Object.fromEntries(Object.entries(checked.headers).filter(([name]) => !isReservedHeader(name)));
+  const body = checked.body === undefined ? undefined : new Uint8Array(Buffer.from(checked.body, "utf8"));
 
   const idempotencyKey = operation.acceptsIdempotencyKey && !SAFE_METHODS.has(operation.method)
     ? idempotencyKeyFor(deps.requestIdKey, scope)
@@ -400,7 +458,7 @@ export async function callApi(deps: PoppyDeps, scope: PoppyCallScope, input: Pop
   const headers: Record<string, string> = {
     accept: "application/json",
     ...(checked.body === undefined ? {} : { "content-type": "application/json" }),
-    ...checked.headers,
+    ...modelHeaders,
     ...(idempotencyKey === undefined ? {} : { "idempotency-key": idempotencyKey }),
   };
   const target: SessionTarget = {
@@ -417,13 +475,26 @@ export async function callApi(deps: PoppyDeps, scope: PoppyCallScope, input: Pop
   let rediscovered = false;
   let accountId = followUp.kind === "send" ? followUp.accountId : input.account ?? null;
   let chosen = followUp.kind === "send";
+  const companyUrl = { base: operation.serverUrl, path: operation.pathTemplate, params: checked.pathParams, query: checked.query };
+  const stored: StoredRequest = {
+    method: operation.method,
+    url: url.href,
+    headers: resendHeaders(headers, Object.keys(modelHeaders)),
+    body: body ?? null,
+    companyUrl,
+    apiOperation: target.apiOperation!,
+  };
+  await sweepOperations(deps, scope.userId);
+  const hold = await findHold(deps, { userId: scope.userId, addedCompanyId: added.added.id, accountId, digest: requestDigest(stored) });
+  if (hold?.state === "unknown") return { status: "unknown_outcome", reference: hold.id };
+  if (hold) return approvalPark(deps, hold);
   for (;;) {
     const answer = await companyRequest(deps, {
       step: "api_call",
       method: operation.method,
-      url: { base: operation.serverUrl, path: operation.pathTemplate, params: checked.pathParams, query: checked.query },
+      url: companyUrl,
       headers,
-      body: checked.body,
+      body,
       resend: "never",
       ...API_CALL_CAPS,
       company: domain,
@@ -483,6 +554,9 @@ export async function callApi(deps: PoppyDeps, scope: PoppyCallScope, input: Pop
       return { status: "unknown_outcome", reference: idempotencyKey ?? requestIdFor(deps.requestIdKey, scope, "api_call") };
     }
     if (outcome.kind === "answered" && outcome.status === 429) return rateLimited(outcome.retryAfterMs);
+    if (answer.type === "answered" && answer.status === 403 && company403(answer) === "approval_required") {
+      return challengeResult(deps, { scope, target, accountId, stored, answer });
+    }
     if (answer.type === "answered" && !rediscovered && needsOperations(answer)) {
       rediscovered = true;
       const fresh = await discoverCompany(deps, domain, { fresh: true, userId: scope.userId });

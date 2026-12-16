@@ -1,9 +1,10 @@
 import { createHmac } from "node:crypto";
 import { and, desc, eq, inArray, isNull, lte } from "drizzle-orm";
-import { poppyOperations, poppyWaits } from "../../db/schema/poppy";
+import { poppyAddedCompanies, poppyCompanies, poppyOperations, poppyWaits } from "../../db/schema/poppy";
 import type { OperationRowRecord } from "../../db/schema/poppy";
 import { FINAL_OPERATION_STATES } from "../../../shared/types/poppy";
-import type { OperationState } from "../../../shared/types/poppy";
+import type { OperationState, PoppyWakePrompt } from "../../../shared/types/poppy";
+import { displayName } from "./added-companies";
 import type { PoppyDb, PoppyDeps } from "./deps";
 import type { ApiOperationTarget, CompanyUrl } from "./engine";
 import { newLocalId } from "./ids";
@@ -323,4 +324,41 @@ export async function headOf(deps: PoppyDeps, row: OperationRow): Promise<Operat
     if (!next) return head;
     head = asRow(next);
   }
+}
+
+export function isLapsed(row: Pick<OperationRow, "expiresAt">, now: number): boolean {
+  return row.expiresAt.getTime() - EXPIRY_MARGIN_MS <= now;
+}
+
+export async function readApprovalAct(deps: PoppyDeps, id: string): Promise<{ userId: string; open: boolean; prompt: PoppyWakePrompt } | undefined> {
+  const [found] = await deps.db
+    .select({ operation: poppyOperations, name: poppyCompanies.name, domain: poppyCompanies.domain })
+    .from(poppyOperations)
+    .innerJoin(poppyAddedCompanies, eq(poppyOperations.addedCompanyId, poppyAddedCompanies.id))
+    .innerJoin(poppyCompanies, eq(poppyAddedCompanies.companyId, poppyCompanies.id))
+    .where(eq(poppyOperations.id, id))
+    .limit(1);
+  if (!found) return undefined;
+  const head = await headOf(deps, asRow(found.operation));
+  const waiting = head.state === "awaiting_approval" && !isLapsed(head, deps.now());
+  return {
+    userId: head.userId,
+    open: waiting || head.state === "approved",
+    prompt: {
+      displayName: `Approve at ${displayName(found.name) ?? found.domain}`,
+      instructions: "Open this page while signed in to approve or decline.",
+    },
+  };
+}
+
+export async function pendingApprovals(deps: PoppyDeps, userId: string): Promise<Array<{ id: OperationRowId; domain: string }>> {
+  await sweepOperations(deps, userId);
+  const rows = await deps.db
+    .select({ id: poppyOperations.id, domain: poppyCompanies.domain })
+    .from(poppyOperations)
+    .innerJoin(poppyAddedCompanies, eq(poppyOperations.addedCompanyId, poppyAddedCompanies.id))
+    .innerJoin(poppyCompanies, eq(poppyAddedCompanies.companyId, poppyCompanies.id))
+    .where(and(eq(poppyOperations.userId, userId), eq(poppyOperations.state, "awaiting_approval")))
+    .orderBy(desc(poppyOperations.createdAt));
+  return rows.map((row) => ({ id: row.id as OperationRowId, domain: row.domain }));
 }
