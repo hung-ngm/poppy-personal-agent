@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { ConnectionAuthorizationFailedError } from "eve/connections";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import poppyApiCall from "../../agent/tools/poppy_api_call";
-import { poppyAccounts, poppySignIns } from "../../server/db/schema/poppy";
+import { poppyAccounts, poppyCompanies, poppySignIns } from "../../server/db/schema/poppy";
 import { settleBackground } from "../../server/utils/poppy/accounts";
 import { callApi } from "../../server/utils/poppy/api-call";
 import { chooseAccount, parseChallenges } from "../../server/utils/poppy/challenges";
@@ -158,6 +158,14 @@ describe("poppy_api_call after a challenge", () => {
     await k.signIn();
     expect(await listOrders(k, {}, "call_2")).toMatchObject({ status: "ok", data: { httpStatus: 200, resent: 1 } });
     expect(ordersSent(k).map((request) => request.headers.authorization === undefined)).toEqual([true, false]);
+  });
+
+  it("reads the Company again when its stored metadata expired, so a challenge parks on a sign-in the Company now offers", async () => {
+    const k = await setup({ authorizationCodeGrant: false });
+    expect(await listOrders(k, {}, "call_stale")).toMatchObject({ status: "error", code: "sign_in_unsupported" });
+    k.mock.knobs.authorizationCodeGrant = true;
+    await k.deps.db.update(poppyCompanies).set({ expiresAt: new Date(k.clock.now()) });
+    expect(await listOrders(k, {}, "call_fresh")).toMatchObject({ status: "park", act: "sign_in" });
   });
 
   it("answers signed_out after a sign-out and opens no sign-in attempt", async () => {

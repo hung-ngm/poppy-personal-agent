@@ -1,5 +1,5 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
-import { poppyAccounts, poppyAddedCompanies, poppyConversations, poppySessions, poppySignIns } from "../../db/schema/poppy";
+import { poppyAccounts, poppyAddedCompanies, poppyConversations, poppySignIns } from "../../db/schema/poppy";
 import type { ConversationRow } from "../../db/schema/poppy";
 import type {
   PoppyCommitRequest,
@@ -33,9 +33,8 @@ import {
 import type { ConversationCall, ConversationStep } from "./conversations";
 import type { PoppyDeps } from "./deps";
 import { discoverCompany, normalizeDomain } from "./discovery";
-import type { DiscoveryFailure } from "./discovery";
-import { findAddedCompany } from "./added-companies";
-import { endSession } from "./sessions";
+import { findAddedCompany, freshAddedCompany } from "./added-companies";
+import type { StaleCompanyFailure } from "./added-companies";
 
 export const LONGEST_HOLD_S = 25;
 export const EMPTY_READ_PAUSE_MS = 15_000;
@@ -77,18 +76,11 @@ function gateDomain(deps: PoppyDeps, company: string): string {
   return domain;
 }
 
-function discoveryError(code: DiscoveryFailure): MessageErrorCode {
+function discoveryError(code: StaleCompanyFailure): MessageErrorCode {
+  if (code === "company_not_added" || code === "company_identity_changed") return code;
   if (code === "blocked") return "company_blocked";
   if (code === "not_allowed") return "company_not_allowed";
   return "company_unavailable";
-}
-
-async function endLiveSessions(deps: PoppyDeps, userId: string, addedCompanyId: string): Promise<void> {
-  const live = await deps.db
-    .select({ id: poppySessions.id })
-    .from(poppySessions)
-    .where(and(eq(poppySessions.userId, userId), eq(poppySessions.addedCompanyId, addedCompanyId)));
-  for (const session of live) await endSession(deps, session.id, "identity_changed");
 }
 
 async function checkCall(
@@ -96,19 +88,9 @@ async function checkCall(
   input: PoppyMessageRequest | PoppyReadRequest | PoppyCommitRequest,
 ): Promise<Checked> {
   const domain = gateDomain(deps, input.company);
-  const found = await findAddedCompany(deps, input.userId, domain);
-  if (!found) throw new MessageError("company_not_added");
-
-  let company = found.company;
-  if (company.expiresAt.getTime() <= deps.now()) {
-    const discovered = await discoverCompany(deps, domain, { fresh: true, userId: input.userId });
-    if (!discovered.ok) throw new MessageError(discoveryError(discovered.code));
-    if (discovered.company.identifier !== company.identifier) {
-      await endLiveSessions(deps, input.userId, found.added.id);
-      throw new MessageError("company_identity_changed");
-    }
-    company = discovered.company;
-  }
+  const found = await freshAddedCompany(deps, input.userId, domain);
+  if ("failure" in found) throw new MessageError(discoveryError(found.failure));
+  const { company } = found;
   if (!company.metadata?.conversationEndpoint) throw new MessageError("no_conversation_endpoint");
 
   const call: ConversationCall = { userId: input.userId, eveSessionId: input.eveSessionId, callId: input.callId, added: found.added, company };

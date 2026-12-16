@@ -13,7 +13,8 @@ import { signInError } from "../../../shared/utils/poppy-sign-in";
 import { accountsFor } from "./accounts";
 import { chooseAccount } from "./challenges";
 import { followUpStep, readSignInMetadata, signInForChallenge } from "./sign-in";
-import { findAddedCompany } from "./added-companies";
+import { freshAddedCompany } from "./added-companies";
+import type { StaleCompanyFailure } from "./added-companies";
 import { budgetCompanyText, COMPANY_TEXT_LIMIT, toCompanyText } from "./company-text";
 import { isAllowedDomain } from "./config";
 import type { PoppyDeps } from "./deps";
@@ -65,11 +66,18 @@ function cleanScopes(scopes: readonly string[]): string {
   return cleaned.length === 0 ? "none" : cleaned.join(" ");
 }
 
+function staleCompanyError(failure: StaleCompanyFailure, domain: string): ApiError {
+  if (failure === "company_not_added") return apiError("company_not_added", `Ask the user to add ${domain} first with poppy_propose_company.`);
+  if (failure === "company_identity_changed") return apiError("company_identity_changed", `The identity of ${domain} changed. Ask the user to add it again.`);
+  if (failure === "not_allowed" || failure === "blocked") return apiError("company_not_allowed", `This deployment does not allow ${domain}.`);
+  return apiError("company_unavailable", `The Poppy document of ${domain} could not be read again.`);
+}
+
 async function addedCompany(deps: PoppyDeps, scope: PoppyCallScope, requested: string): Promise<Added | ApiError> {
   const domain = normalizeDomain(requested);
   if (domain === null) return apiError("invalid_domain", "That is not a Company domain such as shop.example.com.");
-  const found = await findAddedCompany(deps, scope.userId, domain);
-  if (!found) return apiError("company_not_added", `Ask the user to add ${domain} first with poppy_propose_company.`);
+  const found = await freshAddedCompany(deps, scope.userId, domain);
+  if ("failure" in found) return staleCompanyError(found.failure, domain);
   if (!isAllowedDomain(deps.config, domain)) return apiError("company_not_allowed", `This deployment does not allow ${domain}.`);
   return { domain, ...found };
 }

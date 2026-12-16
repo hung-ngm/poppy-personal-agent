@@ -22,8 +22,10 @@ import { accountRows, accountsOfUser, accountSummary, signOutAccount } from "./a
 import { poppyDeps } from "./deps";
 import type { PoppyDeps } from "./deps";
 import { discoverCompany } from "./discovery";
+import type { DiscoveryFailure } from "./discovery";
 import { newCompanyUserId, newLocalId } from "./ids";
 import type { LoginSessionUserId } from "./login-session-brand";
+import { endSession } from "./sessions";
 import { pendingSignIns } from "./sign-in";
 import { actPageUrl, wake } from "./waits";
 
@@ -65,6 +67,33 @@ export async function findAddedCompany(
     .where(and(eq(poppyAddedCompanies.userId, userId), eq(poppyAddedCompanies.status, "added"), holdsDomain(domain)))
     .limit(1);
   return row ?? null;
+}
+
+export type StaleCompanyFailure = "company_not_added" | "company_identity_changed" | DiscoveryFailure;
+
+async function endLiveSessions(deps: PoppyDeps, userId: string, addedCompanyId: string): Promise<void> {
+  const live = await deps.db
+    .select({ id: poppySessions.id })
+    .from(poppySessions)
+    .where(and(eq(poppySessions.userId, userId), eq(poppySessions.addedCompanyId, addedCompanyId)));
+  for (const session of live) await endSession(deps, session.id, "identity_changed");
+}
+
+export async function freshAddedCompany(
+  deps: PoppyDeps,
+  userId: string,
+  requestedDomain: string,
+): Promise<{ added: AddedCompanyRow; company: CompanyRow } | { failure: StaleCompanyFailure }> {
+  const found = await findAddedCompany(deps, userId, requestedDomain);
+  if (!found) return { failure: "company_not_added" };
+  if (found.company.expiresAt.getTime() > deps.now()) return found;
+  const discovered = await discoverCompany(deps, requestedDomain.toLowerCase(), { fresh: true, userId });
+  if (!discovered.ok) return { failure: discovered.code };
+  if (discovered.company.identifier !== found.company.identifier) {
+    await endLiveSessions(deps, userId, found.added.id);
+    return { failure: "company_identity_changed" };
+  }
+  return { added: found.added, company: discovered.company };
 }
 
 export function displayName(name: string | null | undefined): string | null {

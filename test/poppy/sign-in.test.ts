@@ -514,6 +514,16 @@ describe("sign-in attempts", () => {
         .toMatchObject({ status: "park", act: "sign_in" });
     });
 
+    it("reads the Company again when its stored metadata expired, so a Company that now offers sign-in lets it start", async () => {
+      const k = await setup({ authorizationCodeGrant: false });
+      expect(await requestSignIn(k.deps, scope(k.alice, "call_stale"), { company: "mock.test", scopes: ["orders:read"] }))
+        .toMatchObject({ status: "error", code: "sign_in_unsupported" });
+      k.mock.knobs.authorizationCodeGrant = true;
+      await k.deps.db.update(poppyCompanies).set({ expiresAt: new Date(k.clock.now()) });
+      expect(await requestSignIn(k.deps, scope(k.alice, "call_fresh"), { company: "mock.test", scopes: ["orders:read"] }))
+        .toMatchObject({ status: "park", act: "sign_in" });
+    });
+
     it("answers company_not_added for a Company the user has not added", async () => {
       const k = await setup();
       expect(await requestSignIn(k.deps, scope(k.alice), { company: "other.test", scopes: ["orders:read"] }))

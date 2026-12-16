@@ -335,7 +335,7 @@ The names are in the README section "Shared engine exports". These are the ones 
 
 ### Step 3. Sign-in metadata
 
-8. In `server/utils/poppy/sign-in.ts`, export `readSignInMetadata(company: CompanyRow): SignInMetadata | { refused: PoppySignInErrorCode }`. It reads P3's checked discovery result, `company.metadata.issuerMetadata`, `company.metadata.protectedResourceMetadata`, and `company.document`. It never repeats issuer discovery and never falls back to the domain (spec 1.0:215-217).
+8. In `server/utils/poppy/sign-in.ts`, export `readSignInMetadata(company: CompanyRow): SignInMetadata | { refused: PoppySignInErrorCode }`. It reads P3's checked discovery result, `company.metadata.issuerMetadata`, `company.metadata.protectedResourceMetadata`, and `company.document`. It never repeats issuer discovery and never falls back to the domain (spec 1.0:215-217). Its callers get the row from `freshAddedCompany` in `server/utils/poppy/added-companies.ts`, which `poppy_message`, `poppy_api_call`, and `poppy_sign_in` share. It discovers the Company again when the stored row has expired, as P3's message route did, so sign-in metadata that a Company adds later is seen.
 
 	```ts
 	export type SignInMetadata = {

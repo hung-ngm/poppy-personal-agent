@@ -9,7 +9,7 @@ import type {
 import {
   accountContext, accountSummary, inBackground, readRetired, revokeRetired, scopeList, scopeText, sealRetired,
 } from "./accounts";
-import { displayName, findAddedCompany } from "./added-companies";
+import { displayName, freshAddedCompany } from "./added-companies";
 import type { PoppyDeps } from "./deps";
 import { createDpopKey, dpopThumbprint } from "./dpop";
 import { newLocalId, requestIdFor } from "./ids";
@@ -447,10 +447,14 @@ export async function requestSignIn(
     const [account] = await deps.db.select().from(poppyAccounts).where(eq(poppyAccounts.id, followUp.accountId)).limit(1);
     if (account) return { status: "ok", company: input.company, data: accountSummary(account), companyText: [] };
   }
-  const found = await findAddedCompany(deps, scope.userId, input.company);
-  if (!found) {
+  const found = await freshAddedCompany(deps, scope.userId, input.company);
+  if ("failure" in found && found.failure === "company_not_added") {
     return { status: "error", code: "company_not_added", message: `Ask the user to add ${input.company} first with poppy_propose_company.` };
   }
+  if ("failure" in found && found.failure === "company_identity_changed") {
+    return { status: "error", code: "company_identity_changed", message: `The identity of ${input.company} changed. Ask the user to add it again.` };
+  }
+  if ("failure" in found) return signInError("company_unavailable", input.company);
   const meta = readSignInMetadata(found.company);
   if ("refused" in meta) return signInError(meta.refused, input.company);
   const needed = scopeList(scopeText(input.scopes));
