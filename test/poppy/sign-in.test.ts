@@ -11,6 +11,7 @@ import {
 } from "../../server/db/schema/poppy";
 import type { CompanyRow } from "../../server/db/schema/poppy";
 import type { PoppyDb } from "../../server/utils/poppy/deps";
+import { signOutAccount } from "../../server/utils/poppy/accounts";
 import { listCompaniesForTool } from "../../server/utils/poppy/added-companies";
 import { openSecret } from "../../server/utils/poppy/kek";
 import {
@@ -485,6 +486,32 @@ describe("sign-in attempts", () => {
       expect(await requestSignIn(k.deps, again, { company: "mock.test", scopes: ["orders:read"], account: "new" }))
         .toMatchObject({ status: "ok", data: { status: "signed_in", scopes: ["orders:read"] } });
       expect(await k.deps.db.select().from(poppySignIns)).toHaveLength(2);
+    });
+
+    it("answers signed_out and opens no attempt for an account the user signed out, until the user asks again", async () => {
+      const k = await setup();
+      const accountId = await k.signIn();
+      await signOutAccount(k.deps, k.alice, accountId);
+      const attempts = async () => (await k.deps.db.select().from(poppySignIns)).length;
+      const before = await attempts();
+
+      expect(await requestSignIn(k.deps, scope(k.alice, "call_named"), { company: "mock.test", scopes: ["orders:read"], account: accountId }))
+        .toMatchObject({ status: "error", code: "signed_out" });
+      expect(await requestSignIn(k.deps, scope(k.alice, "call_unnamed"), { company: "mock.test", scopes: ["orders:read"] }))
+        .toMatchObject({ status: "error", code: "signed_out" });
+      expect(await attempts()).toBe(before);
+
+      expect(await requestSignIn(k.deps, scope(k.alice, "call_asked"), { company: "mock.test", scopes: ["orders:read"], account: accountId, userAskedAgain: true }))
+        .toMatchObject({ status: "park", act: "sign_in" });
+      expect(await attempts()).toBe(before + 1);
+    });
+
+    it("signs in again without being asked twice when the Company signed the account out", async () => {
+      const k = await setup();
+      const accountId = await k.signIn();
+      await k.deps.db.update(poppyAccounts).set({ status: "signed_out", signedOutBy: "company" }).where(eq(poppyAccounts.id, accountId));
+      expect(await requestSignIn(k.deps, scope(k.alice, "call_company"), { company: "mock.test", scopes: ["orders:read"], account: accountId }))
+        .toMatchObject({ status: "park", act: "sign_in" });
     });
 
     it("answers company_not_added for a Company the user has not added", async () => {

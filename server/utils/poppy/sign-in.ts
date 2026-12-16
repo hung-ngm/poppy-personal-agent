@@ -437,7 +437,7 @@ export async function pendingSignIns(deps: PoppyDeps, userId: string): Promise<A
 export async function requestSignIn(
   deps: PoppyDeps,
   scope: PoppyCallScope,
-  input: { company: string; scopes: string[]; account?: string },
+  input: { company: string; scopes: string[]; account?: string; userAskedAgain?: boolean },
 ): Promise<PoppyInternalAnswer<PoppyAccountSummary>> {
   const followUpKey = requestIdFor(deps.requestIdKey, scope, "follow_up");
   const followUp = await followUpStep(deps, scope.userId, followUpKey);
@@ -460,6 +460,8 @@ export async function requestSignIn(
   const covers = (account: AccountRow) => needed.every((entry) => scopeList(account.scopes).includes(entry));
   const ok = (account: AccountRow): PoppyInternalAnswer<PoppyAccountSummary> =>
     ({ status: "ok", company: input.company, data: accountSummary(account), companyText: [] });
+  const heldBackByUserSignOut = (candidates: readonly AccountRow[]) =>
+    input.userAskedAgain !== true && candidates.some((account) => account.status === "signed_out" && account.signedOutBy === "user");
 
   let target: SignInTarget;
   if (input.account === "new") target = { kind: "new" };
@@ -467,12 +469,14 @@ export async function requestSignIn(
     const chosen = accounts.find((account) => account.id === input.account);
     if (!chosen) return signInError("account_choice_needed", input.company);
     if (live.includes(chosen) && covers(chosen)) return ok(chosen);
+    if (heldBackByUserSignOut([chosen])) return signInError("signed_out", input.company);
     target = { kind: "account", accountId: chosen.id };
   }
   else {
     const covering = live.filter(covers);
     if (covering.length === 1) return ok(covering[0]!);
     if (covering.length > 1 || live.length > 1) return signInError("account_choice_needed", input.company);
+    if (live.length === 0 && heldBackByUserSignOut(accounts)) return signInError("signed_out", input.company);
     target = live.length === 1 ? { kind: "account", accountId: live[0]!.id } : { kind: "new" };
   }
 

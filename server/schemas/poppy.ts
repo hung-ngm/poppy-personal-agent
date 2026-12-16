@@ -30,6 +30,7 @@ export const poppySignInBodySchema = poppyCallScopeSchema.extend({
   company: companyDomain,
   scopes: z.array(z.string().trim().min(1).max(200).regex(/^[\x21\x23-\x5B\x5D-\x7E]+$/)).min(1).max(20),
   account: z.union([z.literal("new"), accountId]).optional(),
+  userAskedAgain: z.boolean().optional(),
 });
 
 export const poppyMessageBodySchema = poppyCallScopeSchema.extend({

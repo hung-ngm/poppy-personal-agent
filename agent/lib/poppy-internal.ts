@@ -135,7 +135,7 @@ export async function callPoppyApi(scope: PoppyCallScope, input: PoppyApiCallInp
   }, API_CALL_TIMEOUT_MS), CALL_UNREACHABLE_MESSAGE, CALL_UNREACHABLE_MESSAGE);
 }
 
-export type PoppySignInInput = { company: string; scopes: string[]; account?: string };
+export type PoppySignInInput = { company: string; scopes: string[]; account?: string; userAskedAgain?: boolean };
 
 export async function requestPoppySignIn(scope: PoppyCallScope, input: PoppySignInInput): Promise<PoppyInternalAnswer<PoppyAccountSummary>> {
   return resultOf<PoppyInternalAnswer<PoppyAccountSummary>>(() => companiesRoute("sign-ins", {
