@@ -8,6 +8,7 @@ import { displayName } from "./added-companies";
 import type { PoppyDeps } from "./deps";
 import type { JsonObject, JsonValue } from "./operation-challenge";
 import { parseApprovalDeclined } from "./operation-challenge";
+import { statusLookupFor } from "./operation-lookups";
 import { isLapsed, offersOperations, openOutcomeBody, openSummary, openTerms } from "./operations";
 import type { OperationRow } from "./operations";
 import { declaredExtensionsFor, serializeExtensionsHeader } from "./versions";
@@ -171,8 +172,8 @@ export function blockFor(row: OperationRow, context: OperationContext, now: numb
   return null;
 }
 
-export function isCheckAvailable(row: OperationRow, now: number): boolean {
-  return row.state === "unknown" && !isLapsed(row, now);
+export function isCheckAvailable(row: Pick<OperationRow, "state" | "expiresAt">, companyDomain: string, now: number): boolean {
+  return row.state === "unknown" && (!isLapsed(row, now) || statusLookupFor(companyDomain) !== null);
 }
 
 export async function buildApprovalPageView(deps: PoppyDeps, row: OperationRow): Promise<ApprovalPageView> {
@@ -210,6 +211,6 @@ export async function buildApprovalPageView(deps: PoppyDeps, row: OperationRow):
     outcome: kind === null ? null : { kind, ...(kind === "declined_by_company" ? declineOf(row) : { reason: null, alternative: null }) },
     canApprove: row.state === "awaiting_approval" && blockedBecause === null,
     blockedBecause,
-    checkAvailable: isCheckAvailable(row, now),
+    checkAvailable: isCheckAvailable(row, context.company.domain, now),
   };
 }

@@ -64,7 +64,7 @@ function rowApproval(row: OperationRow): ApprovalHeader {
   };
 }
 
-function responseOf(deps: PoppyDeps, answer: CompanyAnswer): AttemptResponse {
+export function responseOf(deps: PoppyDeps, answer: CompanyAnswer): AttemptResponse {
   switch (answer.type) {
     case "answered":
       return {
