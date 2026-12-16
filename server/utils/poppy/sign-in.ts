@@ -468,7 +468,10 @@ export async function requestSignIn(
     input.userAskedAgain !== true && candidates.some((account) => account.status === "signed_out" && account.signedOutBy === "user");
 
   let target: SignInTarget;
-  if (input.account === "new") target = { kind: "new" };
+  if (input.account === "new") {
+    if (heldBackByUserSignOut(accounts)) return signInError("signed_out", input.company);
+    target = { kind: "new" };
+  }
   else if (input.account !== undefined) {
     const chosen = accounts.find((account) => account.id === input.account);
     if (!chosen) return signInError("account_choice_needed", input.company);

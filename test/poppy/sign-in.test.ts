@@ -499,6 +499,8 @@ describe("sign-in attempts", () => {
         .toMatchObject({ status: "error", code: "signed_out" });
       expect(await requestSignIn(k.deps, scope(k.alice, "call_unnamed"), { company: "mock.test", scopes: ["orders:read"] }))
         .toMatchObject({ status: "error", code: "signed_out" });
+      expect(await requestSignIn(k.deps, scope(k.alice, "call_new"), { company: "mock.test", scopes: ["orders:read"], account: "new" }))
+        .toMatchObject({ status: "error", code: "signed_out" });
       expect(await attempts()).toBe(before);
 
       expect(await requestSignIn(k.deps, scope(k.alice, "call_asked"), { company: "mock.test", scopes: ["orders:read"], account: accountId, userAskedAgain: true }))
