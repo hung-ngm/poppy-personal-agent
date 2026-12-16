@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { linkDisplay, MAX_LINKS, MAX_TITLE_CHARS, readMessageExtensions } from "../../server/utils/poppy/message-extensions";
+import { COMPANY_TEXT_LIMIT } from "../../server/utils/poppy/company-text";
+import {
+  disclosureCompanyText, LINKS_HEADING, linkDisplay, linksCompanyText, MAX_LINKS, MAX_TITLE_CHARS, readMessageExtensions,
+} from "../../server/utils/poppy/message-extensions";
+import type { SafeLink } from "../../server/utils/poppy/message-extensions";
 import { DISCLOSURES_EXTENSION, LINKS_EXTENSION, OPERATIONS_EXTENSION } from "../../server/utils/poppy/versions";
 
 const BOTH = [OPERATIONS_EXTENSION, LINKS_EXTENSION, DISCLOSURES_EXTENSION];
@@ -215,5 +219,58 @@ describe("linkDisplay", () => {
     expect(linkDisplay({ domain: "xn--mck-tdd.test", title: "Mock Company" }, COMPANY)).toBe("drop");
     expect(linkDisplay({ domain: "shop.xn--mck-tdd.test", title: null }, COMPANY)).toBe("drop");
     expect(linkDisplay({ domain: "xn--bcher-kva.example", title: null }, "xn--bcher-kva.example")).toBe("show");
+  });
+});
+
+describe("Company text for links and disclosures", () => {
+  const label = { name: "Mock Company", domain: COMPANY };
+  const link = (overrides: Partial<SafeLink> = {}): SafeLink => ({
+    title: "Return policy", domain: COMPANY, href: "https://mock.test/help/returns", queryRemoved: false, display: "show", ...overrides,
+  });
+
+  it("makes one Company text item per disclosure that names the Company", () => {
+    expect(disclosureCompanyText(label, [{ text: PEANUTS }, { text: "Contains milk." }])).toEqual([
+      { source: "company", company: COMPANY, text: `Disclosure from Mock Company\n${PEANUTS}`, truncated: false },
+      { source: "company", company: COMPANY, text: "Disclosure from Mock Company\nContains milk.", truncated: false },
+    ]);
+    expect(disclosureCompanyText(label, [])).toEqual([]);
+  });
+
+  it("cuts only a disclosure that alone passes the Company text limit", () => {
+    const [item] = disclosureCompanyText(label, [{ text: "x".repeat(COMPANY_TEXT_LIMIT + 10) }]);
+    expect(item).toMatchObject({ truncated: true });
+    expect(item!.text).toHaveLength(COMPANY_TEXT_LIMIT);
+  });
+
+  it("lists every link in one item as title, domain, and href, with its notes", () => {
+    const item = linksCompanyText(label, [
+      link({ title: "Tracking for order ord_1", href: "https://mock.test/orders/ord_1/tracking" }),
+      link({ title: null, href: "https://mock.test/track", queryRemoved: true }),
+      link({ title: "Mock Company return policy", domain: "elsewhere.example", href: "https://elsewhere.example/returns", display: "show_marked" }),
+    ]);
+    expect(item).toEqual({
+      source: "company",
+      company: COMPANY,
+      truncated: false,
+      text: [
+        LINKS_HEADING,
+        "1. Tracking for order ord_1 (mock.test) https://mock.test/orders/ord_1/tracking",
+        "2. (no title) (mock.test) https://mock.test/track (link parameters removed)",
+        "3. Mock Company return policy (elsewhere.example) https://elsewhere.example/returns (not on mock.test)",
+      ].join("\n"),
+    });
+    expect(item!.text).not.toContain("?");
+  });
+
+  it("makes no links item for no links", () => {
+    expect(linksCompanyText(label, [])).toBeNull();
+  });
+
+  it("keeps the links item within the Company text limit by leaving out whole lines", () => {
+    const links = Array.from({ length: MAX_LINKS }, (_, index) => link({ href: `https://mock.test/${String(index).repeat(1_500)}` }));
+    const item = linksCompanyText(label, links)!;
+    expect(item.text.length).toBeLessThanOrEqual(COMPANY_TEXT_LIMIT);
+    expect(item.truncated).toBe(true);
+    for (const line of item.text.split("\n").slice(1)) expect(links.some((entry) => line.endsWith(entry.href))).toBe(true);
   });
 });

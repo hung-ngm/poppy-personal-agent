@@ -1,4 +1,6 @@
 import { z } from "zod";
+import type { CompanyText } from "../../../shared/types/poppy";
+import { budgetCompanyText, COMPANY_TEXT_LIMIT, toCompanyText } from "./company-text";
 import { DISCLOSURES_EXTENSION, LINKS_EXTENSION } from "./versions";
 import type { DeclaredExtension } from "./versions";
 
@@ -21,6 +23,10 @@ export type MessageExtensions = {
 
 export const MAX_LINKS = 12;
 export const MAX_TITLE_CHARS = 200;
+export const LINKS_HEADING = "Links in this message, each as title, then the domain it goes to";
+export const QUERY_REMOVED_NOTE = "(link parameters removed)";
+
+export type CompanyLabel = { name: string; domain: string };
 
 
 const CONTROLS_AND_OVERRIDES = /[\p{Cc}\u202A-\u202E\u2066-\u2069]/gu;
@@ -133,4 +139,32 @@ export function readMessageExtensions(
     ...(declares(declared, LINKS_EXTENSION) ? readLinks(extensions.links, companyHostname, loopbackEntry) : { links: [], droppedLinks: 0 }),
     ...(declares(declared, DISCLOSURES_EXTENSION) ? readDisclosures(extensions.disclosures) : { disclosures: [], droppedDisclosures: 0 }),
   };
+}
+
+export function disclosureCompanyText(company: CompanyLabel, items: readonly Disclosure[]): CompanyText[] {
+  return items.map(({ text }) => {
+    const [item] = budgetCompanyText([toCompanyText(company.domain, `Disclosure from ${company.name}\n${text}`)], COMPANY_TEXT_LIMIT);
+    return item!;
+  });
+}
+
+function linkLine(company: CompanyLabel, link: SafeLink, number: number): string {
+  return [
+    `${number}. ${link.title ?? "(no title)"} (${link.domain}) ${link.href}`,
+    ...(link.queryRemoved ? [QUERY_REMOVED_NOTE] : []),
+    ...(link.display === "show_marked" ? [`(not on ${company.domain})`] : []),
+  ].join(" ");
+}
+
+export function linksCompanyText(company: CompanyLabel, links: readonly SafeLink[]): CompanyText | null {
+  const lines = [LINKS_HEADING];
+  let length = LINKS_HEADING.length;
+  for (const [index, link] of links.entries()) {
+    const line = linkLine(company, link, index + 1);
+    if (length + 1 + line.length > COMPANY_TEXT_LIMIT) break;
+    lines.push(line);
+    length += 1 + line.length;
+  }
+  if (lines.length === 1) return null;
+  return { ...toCompanyText(company.domain, lines.join("\n")), truncated: lines.length - 1 < links.length };
 }
