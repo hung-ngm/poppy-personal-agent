@@ -2,16 +2,20 @@ import { and, eq, inArray, ne } from "drizzle-orm";
 import { poppyAccounts, poppyAddedCompanies, poppyCompanies, poppyOperations } from "../../db/schema/poppy";
 import type { AccountRow, CompanyRow } from "../../db/schema/poppy";
 import type {
-  ApprovalBlock, ApprovalPageView, MoneyRow, OperationListItem, OperationOutcome, OperationState, TermsChange, TermsRow,
+  ApprovalBlock, ApprovalPageView, CompanyText, MoneyRow, OperationListItem, OperationModelView, OperationOutcome, OperationState,
+  PoppyApiCallData, PoppyToolResult, TermsChange, TermsRow,
 } from "../../../shared/types/poppy";
+import { storedOutcomeResult } from "./api-call";
+import { budgetCompanyText, COMPANY_TEXT_LIMIT, toCompanyText } from "./company-text";
 import { displayName } from "./added-companies";
 import type { PoppyDeps } from "./deps";
 import type { JsonObject, JsonValue } from "./operation-challenge";
 import { parseApprovalDeclined } from "./operation-challenge";
 import { statusLookupFor } from "./operation-lookups";
-import { isLapsed, listOperations, offersOperations, openOutcomeBody, openSummary, openTerms, sweepOperations } from "./operations";
+import { headOf, isLapsed, listOperations, offersOperations, openOutcomeBody, openSummary, openTerms, readOperationForUser, sweepOperations } from "./operations";
 import type { OperationRow } from "./operations";
 import { declaredExtensionsFor, serializeExtensionsHeader } from "./versions";
+import { actPageUrl } from "./waits";
 
 export const MONEY_DEPTH = 3;
 export const ALTERNATIVE_TEXT_LIMIT = 2_000;
@@ -244,4 +248,79 @@ export async function listOperationItems(deps: PoppyDeps, userId: string): Promi
     }];
   });
   return [...items.filter((item) => item.state === "unknown"), ...items.filter((item) => item.state !== "unknown")];
+}
+
+export const MODEL_LIST_DEFAULT = 20;
+
+export type ModelListQuery = { userId: string; company?: string; state?: OperationState; limit: number };
+
+function modelText(domain: string, row: OperationRow): CompanyText {
+  const summary = openSummary(row);
+  const lines = [`Operation ${row.id}`];
+  if (summary !== null) lines.push(`Summary: ${summary}`);
+  lines.push(`Terms: ${JSON.stringify(openTerms(row))}`);
+  return toCompanyText(domain, lines.join("\n"));
+}
+
+export async function listOperationsForModel(
+  deps: PoppyDeps,
+  query: ModelListQuery,
+  addedCompanyId: string | null,
+): Promise<{ operations: OperationModelView[]; companyText: CompanyText[] }> {
+  await sweepOperations(deps, query.userId);
+  const rows = await listOperations(deps, query.userId, {
+    limit: query.limit,
+    ...(addedCompanyId === null ? {} : { addedCompanyId }),
+    ...(query.state === undefined ? {} : { states: [query.state] }),
+  });
+  if (rows.length === 0) return { operations: [], companyText: [] };
+  const companies = await deps.db
+    .select({ addedId: poppyAddedCompanies.id, domain: poppyCompanies.domain })
+    .from(poppyAddedCompanies)
+    .innerJoin(poppyCompanies, eq(poppyAddedCompanies.companyId, poppyCompanies.id))
+    .where(inArray(poppyAddedCompanies.id, [...new Set(rows.map((row) => row.addedCompanyId))]));
+  const domainOf = new Map(companies.map(({ addedId, domain }) => [addedId, domain]));
+  const replaced = await deps.db
+    .select({ id: poppyOperations.id, supersedesId: poppyOperations.supersedesId })
+    .from(poppyOperations)
+    .where(inArray(poppyOperations.supersedesId, rows.map((row) => row.id)));
+  const newerOf = new Map(replaced.map(({ id, supersedesId }) => [supersedesId, id]));
+  const now = deps.now();
+  const shown = rows.filter((row) => domainOf.has(row.addedCompanyId));
+  const operations = shown.map((row): OperationModelView => ({
+    id: row.id,
+    company: domainOf.get(row.addedCompanyId)!,
+    state: row.state,
+    expiresAt: row.expiresAt.toISOString(),
+    approvedAt: row.approvedAt?.toISOString() ?? null,
+    approvalUrl: row.state === "awaiting_approval" && !isLapsed(row, now) ? actPageUrl(deps.config, "approval", row.id) : null,
+    replacedBy: newerOf.get(row.id) ?? null,
+    outcome: outcomeKind(row),
+  }));
+  const texts = budgetCompanyText(shown.map((row) => modelText(domainOf.get(row.addedCompanyId)!, row)), COMPANY_TEXT_LIMIT);
+  return { operations, companyText: texts.filter((item): item is CompanyText => item !== null) };
+}
+
+export async function operationResult(deps: PoppyDeps, userId: string, id: string): Promise<PoppyToolResult<PoppyApiCallData> | null> {
+  await sweepOperations(deps, userId);
+  const row = await readOperationForUser(deps, userId, id);
+  if (!row) return null;
+  const head = await headOf(deps, row);
+  const context = await operationContext(deps, head);
+  switch (head.state as OperationState) {
+    case "performed": {
+      const body = openOutcomeBody(head) ?? new Uint8Array();
+      return storedOutcomeResult(context.company.domain, head.outcomeStatus ?? 200, body);
+    }
+    case "declined":
+      return head.lastEvent === "user_declined"
+        ? { status: "error", code: "operation_declined_by_user", message: "The User declined. Nothing was performed." }
+        : { status: "error", code: "operation_declined", message: "The Company declined. Nothing was performed. The reason is on the Companies page." };
+    case "expired":
+      return { status: "error", code: "operation_expired", message: "The request expired before it was approved. Nothing was performed." };
+    case "unknown":
+      return { status: "unknown_outcome", reference: head.id };
+    default:
+      return { status: "needs_user", act: "approval", url: actPageUrl(deps.config, "approval", head.id) };
+  }
 }

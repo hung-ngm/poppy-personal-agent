@@ -4,6 +4,8 @@ import type {
   CompanyText,
   PoppyAccountSummary,
   PoppyAct,
+  OperationModelView,
+  OperationState,
   PoppyApiCallData,
   PoppyApprovalPark,
   PoppyApiCallInput,
@@ -135,6 +137,31 @@ export async function callPoppyApi(scope: PoppyCallScope, input: PoppyApiCallInp
     method: "POST",
     body: JSON.stringify({ ...scope, ...input }),
   }, API_CALL_TIMEOUT_MS), CALL_UNREACHABLE_MESSAGE, CALL_UNREACHABLE_MESSAGE);
+}
+
+export async function fetchPoppyOperations(input: PoppyCallScope & {
+  company?: string; state?: OperationState; limit: number;
+}): Promise<PoppyToolResult<{ operations: OperationModelView[] }>> {
+  const { company, state, limit, ...scope } = input;
+  const query = new URLSearchParams({
+    ...scope,
+    limit: String(limit),
+    ...(company === undefined ? {} : { company }),
+    ...(state === undefined ? {} : { state }),
+  }).toString();
+  return resultOf<PoppyToolResult<{ operations: OperationModelView[] }>>(() => companiesRoute(`operations?${query}`));
+}
+
+export async function fetchOperationResult(input: PoppyCallScope & {
+  operationRowId: string;
+}): Promise<PoppyToolResult<unknown>> {
+  const { operationRowId, ...scope } = input;
+  const query = new URLSearchParams(scope).toString();
+  return resultOf<PoppyToolResult<unknown>>(
+    () => companiesRoute(`operations/${encodeURIComponent(operationRowId)}/result?${query}`),
+    CALL_UNREACHABLE_MESSAGE,
+    CALL_UNREACHABLE_MESSAGE,
+  );
 }
 
 export type PoppySignInInput = { company: string; scopes: string[]; account?: string; userAskedAgain?: boolean };

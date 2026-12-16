@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { OPERATION_STATES } from "../../shared/types/poppy";
 
 export const poppyCallScopeSchema = z.object({
   userId: z.string().trim().min(1),
@@ -25,6 +26,12 @@ export const poppyCallbackUrlBodySchema = poppyCallScopeSchema.extend({ callback
 export const poppyRowParamsSchema = z.object({ id: z.string().regex(/^pac_[A-Za-z0-9_-]{22}$/) });
 export const poppyAccountParamsSchema = z.object({ id: accountId });
 export const poppyOperationParamsSchema = z.object({ id: z.string().regex(/^opr_[A-Za-z0-9_-]{22}$/) });
+export const poppyOperationsQuerySchema = poppyCallScopeSchema.extend({
+  company: companyDomain.optional(),
+  state: z.enum(OPERATION_STATES).optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+export const poppyOperationResultQuerySchema = poppyCallScopeSchema;
 export const poppySignInParamsSchema = z.object({ id: z.string().regex(/^psi_[A-Za-z0-9_-]{22}$/) });
 export const poppySignInStartBodySchema = z.object({ label: z.string().max(200).nullish() }).nullish();
 export const poppySignInBodySchema = poppyCallScopeSchema.extend({

@@ -356,6 +356,22 @@ function answeredResult(
   };
 }
 
+function isStrictJson(text: string): boolean {
+  try {
+    parseJsonStrict(text);
+    return true;
+  }
+  catch {
+    return false;
+  }
+}
+
+export function storedOutcomeResult(domain: string, status: number, body: Uint8Array): PoppyToolResult<PoppyApiCallData> {
+  const text = Buffer.from(body).toString("utf8");
+  const contentType = isStrictJson(text) ? "application/json" : "text/plain";
+  return answeredResult(domain, { type: "answered", status, headers: new Headers({ "content-type": contentType }), body: text }, 0);
+}
+
 const OPERATIONS_NOT_LISTED = "The Company needs the Poppy extension operations, which it does not list for this deployment.";
 
 function needsOperations(answer: Extract<CompanyAnswer, { type: "answered" }>): boolean {
