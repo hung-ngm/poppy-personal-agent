@@ -5,7 +5,7 @@ import { poppyCompanies, poppySessions, poppyWireLog } from "../../server/db/sch
 import { findAddedCompany } from "../../server/utils/poppy/added-companies";
 import type { PoppyDeps } from "../../server/utils/poppy/deps";
 import { discoverCompany } from "../../server/utils/poppy/discovery";
-import { companyRequest, DISCOVERY_CAPS, PROTOCOL_CAPS } from "../../server/utils/poppy/engine";
+import { companyErrorCode, companyRequest, DISCOVERY_CAPS, PROTOCOL_CAPS } from "../../server/utils/poppy/engine";
 import type { CompanyRequest, SessionTarget } from "../../server/utils/poppy/engine";
 import type { SafeAnswer, SafeFetch, SafeRequest } from "../../server/utils/poppy/fetch";
 import { expectNoViolations } from "./mock-company";
@@ -518,5 +518,12 @@ describe("companyRequest with a Session target", () => {
   it("refuses an engine-owned header on a Session request", async () => {
     const { start } = await sessionEngine();
     await expect(start({ headers: { "Poppy-Session": "forged" } })).rejects.toThrow(TypeError);
+  });
+});
+
+describe("companyErrorCode", () => {
+  it("knows use_dpop_nonce, so the Wire log records it by name", () => {
+    expect(companyErrorCode(JSON.stringify({ error: "use_dpop_nonce" }))).toBe("use_dpop_nonce");
+    expect(companyErrorCode(JSON.stringify({ error: "made_up" }))).toBe("unrecognized");
   });
 });

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { poppyKeys, poppySignIns } from "../../server/db/schema/poppy";
 import { readRetired, settleBackground } from "../../server/utils/poppy/accounts";
@@ -244,6 +244,15 @@ describe("each outcome in the table", () => {
     expect(await outcome(k, id)).toBe("sign_in_declined");
     expect(wakes).toEqual([parkUrl("call_1")]);
     expect(k.mock.auth.counts().token).toBe(0);
+  });
+
+  it("a wake that fails after settling before the code still answers the page", async () => {
+    const k = await setup();
+    const id = await k.open();
+    const location = new URL(await k.mock.auth.approve(await k.start(id), { decision: "deny" }));
+    await k.deps.db.execute(sql`drop table poppy_waits`);
+    expect(await callback(k, queryOf(location))).toEqual({ kind: "page", signInId: id });
+    expect(await k.row(id)).toMatchObject({ status: "denied", errorCode: "access_denied" });
   });
 
   it("cancel on our page: denied with cancelled, sign_in_declined", async () => {

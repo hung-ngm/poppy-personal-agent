@@ -92,7 +92,7 @@ const HEADERS_THE_ENGINE_OWNS = /^(?:authorization|dpop|cookie|poppy-.*)$/i;
 export const KNOWN_ERROR_CODES: ReadonlySet<string> = new Set([
   "invalid_token", "insufficient_scope", "invalid_session", "session_ended", "version_unsupported", "extension_required",
   "conversation_not_found", "conversation_closed", "direct_conversation_open", "request_id_conflict", "invalid_cursor",
-  "cursor_expired", "invalid_request", "version_mismatch",
+  "cursor_expired", "invalid_request", "version_mismatch", "use_dpop_nonce",
 ]);
 
 type RenderedUrl = { url: URL; pathTemplate: string };

@@ -508,8 +508,12 @@ function exchangeError(error: string): string {
   return storedError(error);
 }
 
+async function wakeAfterSettling(deps: PoppyDeps, id: string): Promise<void> {
+  await wake(deps, "sign_in", id).catch(() => undefined);
+}
+
 async function settleAfterCode(deps: PoppyDeps, id: string, errorCode: string): Promise<void> {
-  if (await settleSignIn(deps, id, { status: "denied", errorCode }, { codeSpent: true })) await wake(deps, "sign_in", id);
+  if (await settleSignIn(deps, id, { status: "denied", errorCode }, { codeSpent: true })) await wakeAfterSettling(deps, id);
 }
 
 export async function finishSignIn(deps: PoppyDeps, input: {
@@ -533,7 +537,7 @@ export async function finishSignIn(deps: PoppyDeps, input: {
   if (signIn.status !== "pending" || signIn.exchangeStartedAt !== null) return page;
 
   const settleBeforeCode = async (errorCode: string) => {
-    if (await settleSignIn(deps, signIn.id, { status: "denied", errorCode })) await wake(deps, "sign_in", signIn.id);
+    if (await settleSignIn(deps, signIn.id, { status: "denied", errorCode })) await wakeAfterSettling(deps, signIn.id);
     return page;
   };
   if (input.query.iss !== signIn.issuer) return settleBeforeCode("iss_mismatch");
@@ -582,7 +586,7 @@ export async function finishSignIn(deps: PoppyDeps, input: {
     await deps.db.delete(poppyKeys).where(eq(poppyKeys.id, stored.oldDpopKeyId));
   }
   console.info(`poppy.sign_in.completed ${signIn.id} ${stored.accountId}`);
-  await wake(deps, "sign_in", signIn.id).catch(() => undefined);
+  await wakeAfterSettling(deps, signIn.id);
   return page;
 }
 
