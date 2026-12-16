@@ -75,6 +75,21 @@ describe("poppy_api_call on an Operation", () => {
     expect(getToken).toHaveBeenCalledTimes(1);
   });
 
+  it("answers a replayed call from its own Operation without a second request to the Company", async () => {
+    const k = await setup();
+    const scope = { userId: "alice", eveSessionId: "eve_session_1", callId: "toolu_01" };
+    const parked = await callApi(k.deps, scope, exchange("itm_ok", "ord_7"));
+    if (parked.status !== "park" || parked.act !== "approval") throw new Error("expected a park");
+    await approveOperation(k.deps, alice, parked.operationRowId);
+    const sent = k.mock.ledger().requests.length;
+    const getToken = vi.fn(async () => ({ token: "settled" }));
+    expect(await poppyApiCall.execute(exchange("itm_ok", "ord_7"), context<ApiContext>(getToken)))
+      .toMatchObject({ status: "ok", data: { httpStatus: 201 } });
+    expect(k.mock.ledger().requests).toHaveLength(sent);
+    expect(await callApi(k.deps, { ...scope, callId: "toolu_02" }, exchange("itm_ok", "ord_7"))).toMatchObject({ status: "park", act: "approval" });
+    expect(k.mock.ledger().requests.length).toBeGreaterThan(sent);
+  });
+
   it("returns operation_declined_by_user after a decline", async () => {
     const k = await setup();
     const getToken = vi.fn(async (_provider: unknown, options: { connection: { url: string } }) => {

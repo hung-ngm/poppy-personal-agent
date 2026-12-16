@@ -34,7 +34,7 @@ import type { SendOutcome } from "./send-policy";
 import { declaredExtensionsFor, implementedFor, OPERATIONS_EXTENSION } from "./versions";
 import { parseApprovalRequired } from "./operation-challenge";
 import {
-  findHold, isReservedHeader, offersOperations, recordOperationChallenge, requestDigest, resendHeaders, sweepOperations,
+  findCallOperation, findHold, isReservedHeader, offersOperations, recordOperationChallenge, requestDigest, resendHeaders, sweepOperations,
 } from "./operations";
 import type { OperationRow, StoredRequest } from "./operations";
 import { ensureSession } from "./sessions";
@@ -398,6 +398,7 @@ async function challengeResult(deps: PoppyDeps, input: {
   target: SessionTarget;
   accountId: string | null;
   stored: StoredRequest;
+  callKey: string;
   answer: Extract<CompanyAnswer, { type: "answered" }>;
 }): Promise<PoppyApiCallResult> {
   const version = implementedFor(input.target.company.metadata?.documentVersion ?? "");
@@ -420,6 +421,7 @@ async function challengeResult(deps: PoppyDeps, input: {
     sessionId: session.id,
     request: input.stored,
     challenge,
+    callKey: input.callKey,
   });
   switch (recorded.kind) {
     case "awaiting":
@@ -501,6 +503,9 @@ export async function callApi(deps: PoppyDeps, scope: PoppyCallScope, input: Pop
     apiOperation: target.apiOperation!,
   };
   await sweepOperations(deps, scope.userId);
+  const earlier = await findCallOperation(deps, scope.userId, followUpKey);
+  if (earlier?.state === "unknown") return { status: "unknown_outcome", reference: earlier.id };
+  if (earlier) return approvalPark(deps, earlier);
   const hold = await findHold(deps, { userId: scope.userId, addedCompanyId: added.added.id, accountId, digest: requestDigest(stored) });
   if (hold?.state === "unknown") return { status: "unknown_outcome", reference: hold.id };
   if (hold) return approvalPark(deps, hold);
@@ -571,7 +576,7 @@ export async function callApi(deps: PoppyDeps, scope: PoppyCallScope, input: Pop
     }
     if (outcome.kind === "answered" && outcome.status === 429) return rateLimited(outcome.retryAfterMs);
     if (answer.type === "answered" && answer.status === 403 && company403(answer) === "approval_required") {
-      return challengeResult(deps, { scope, target, accountId, stored, answer });
+      return challengeResult(deps, { scope, target, accountId, stored, callKey: followUpKey, answer });
     }
     if (answer.type === "answered" && !rediscovered && needsOperations(answer)) {
       rediscovered = true;

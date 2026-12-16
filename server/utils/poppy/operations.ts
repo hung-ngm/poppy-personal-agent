@@ -198,6 +198,7 @@ export type RecordChallengeInput = {
   sessionId: string;
   request: StoredRequest;
   challenge: OperationChallenge;
+  callKey?: string | null;
 };
 
 export type RecordChallengeResult =
@@ -222,6 +223,7 @@ async function insertChallengeRow(db: Executor, input: RecordChallengeInput, sup
     operationId: input.challenge.operationId,
     revision: input.challenge.revision,
     expiresAt: input.challenge.expiresAt,
+    callKey: input.callKey ?? null,
     termsSealed: sealColumn(id, "terms_sealed", utf8(termsJson(input.challenge.terms))),
     summarySealed: input.challenge.summary === null ? null : sealColumn(id, "summary_sealed", utf8(input.challenge.summary)),
     ...sealedRequestColumns(id, input.request),
@@ -269,6 +271,14 @@ export async function recordOperationChallenge(deps: PoppyDeps, input: RecordCha
     if (!isUniqueViolation(error)) throw error;
     return recordOnce(deps, input);
   }
+}
+
+export async function findCallOperation(deps: PoppyDeps, userId: string, callKey: string): Promise<OperationRow | null> {
+  const [row] = await deps.db.select().from(poppyOperations)
+    .where(and(eq(poppyOperations.userId, userId), eq(poppyOperations.callKey, callKey)))
+    .orderBy(desc(poppyOperations.createdAt))
+    .limit(1);
+  return row ? headOf(deps, asRow(row)) : null;
 }
 
 export async function findHold(deps: PoppyDeps, input: {
@@ -394,6 +404,7 @@ export async function replaceApprovedOperation(
       sessionId: row.sessionId ?? "",
       request: openStoredRequest(row),
       challenge,
+      callKey: row.callKey,
     }, row.id);
     await moveApprovalWaits(tx, row.id, next.id);
     return replaced;
