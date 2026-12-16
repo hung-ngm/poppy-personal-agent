@@ -821,35 +821,35 @@ The tests constrain the body without choosing for the owner.
 
 ### Unit
 
-- [ ] `test/poppy/operation-states.test.ts`. The edge set equals the README's Operation states. No edge leaves a final state.
-- [ ] `test/poppy/operations-guard.test.ts`. All 36 state pairs by raw SQL, immutable columns, insert state, approval columns set once, one live row per `operation_id`.
-- [ ] `test/poppy/approval-header.test.ts`. The OPS:440 example byte for byte, escaping, throws, parser rules, unknown members ignored, Token-for-String rejected.
-- [ ] `test/poppy/mock-company/operations.test.ts`. Every Mock Company rule and break case through a forged client.
-- [ ] `test/poppy/extensions.test.ts`. The exact value `"operations";v="3"`, declared only when listed, constant per Session, a new Session when the value changes.
-- [ ] `test/poppy/operations-store.test.ts`. Challenge branches, same revision with different terms refused, AAD swap fails, digest, holds, sweep, the parallel Approval race.
-- [ ] `test/poppy/operation-intake.test.ts`. Body bytes stored as sent, reserved headers dropped, holds return without sending, undeclared `approval_required` refused.
-- [ ] `test/poppy/operation-send.test.ts`. Every row of the classification table and every engine column of the break case table.
-- [ ] `test/poppy/operation-decide.test.ts`. The four constraints on the owner-written piece.
-- [ ] `test/poppy/operation-lookups.test.ts`. Resend to performed, lookup to performed, not performed before and after the margin, no lookup, GET only for lookups.
-- [ ] `test/poppy/operation-routes.test.ts`. 401, 404, 403 on `Origin`, 409 on expiry and on a second click.
-- [ ] `test/poppy/operation-view.test.ts`. Labels, word-for-word values, money rows, the terms diff, the undo line for each scope-hint case.
-- [ ] `test/poppy/operations-tool.test.ts`. Result shape, Company text only in `companyText`, no secret or URL leaks, the 8,000-character cap.
-- [ ] `test/poppy/conversation-operations.test.ts`. The note, and no row.
-- [ ] `test/poppy/operations-authority.test.ts`. The four authority tests.
+- [x] `test/poppy/operation-states.test.ts`. The edge set equals the README's Operation states. No edge leaves a final state.
+- [x] `test/poppy/operations-guard.test.ts`. All 36 state pairs by raw SQL, immutable columns, insert state, approval columns set once, one live row per `operation_id`.
+- [x] `test/poppy/approval-header.test.ts`. The OPS:440 example byte for byte, escaping, throws, parser rules, unknown members ignored, Token-for-String rejected.
+- [x] `test/poppy/mock-company/operations.test.ts`. Every Mock Company rule and break case through a forged client.
+- [x] `test/poppy/extensions.test.ts`. The exact value `"operations";v="3"`, declared only when listed, constant per Session, a new Session when the value changes.
+- [x] `test/poppy/operations-store.test.ts`. Challenge branches, same revision with different terms refused, AAD swap fails, digest, holds, sweep, the parallel Approval race.
+- [x] `test/poppy/operation-intake.test.ts`. Body bytes stored as sent, reserved headers dropped, holds return without sending, undeclared `approval_required` refused.
+- [x] `test/poppy/operation-send.test.ts`. Every row of the classification table and every engine column of the break case table.
+- [x] `test/poppy/operation-decide.test.ts`. The four constraints on the owner-written piece.
+- [x] `test/poppy/operation-lookups.test.ts`. Resend to performed, lookup to performed, not performed before and after the margin, no lookup, GET only for lookups.
+- [x] `test/poppy/operation-routes.test.ts`. 401, 404, 403 on `Origin`, 409 on expiry and on a second click.
+- [x] `test/poppy/operation-view.test.ts`. Labels, word-for-word values, money rows, the terms diff, the undo line for each scope-hint case.
+- [x] `test/poppy/operations-tool.test.ts`. Result shape, Company text only in `companyText`, no secret or URL leaks, the 8,000-character cap.
+- [x] `test/poppy/conversation-operations.test.ts`. The note, and no row.
+- [x] `test/poppy/operations-authority.test.ts`. The four authority tests.
 
 ### Live
 
 Preconditions for every live box. `pnpm dev` and `pnpm poppy:mock` run with the setup in the README section "Local development", so `$MOCK` is `http://localhost:4010` and `localhost:4010` is the loopback entry of the Company allowlist. App user A has added the Mock Company and finished Direct Sign-In there. App user B exists. Each box starts in web chat as A with a message of the form "At Mock Company, exchange item {item_id} on order {order} for stormline-insulated-m." The Mock Company keys the case on `item_id`, so a differently worded request still selects it.
 
-- [ ] **L1. Happy path.** Send the message with `itm_ok` and `ord_1`. Open the link. Click Approve. **Pass.** Before the click the page shows "Mock Company", its domain, "Signed in as" the account, the summary, rows "Order ord_1" and "Price difference 70.00 USD", an expiry time, and the undo line. After the click it shows Done within 5 seconds. `curl -s $MOCK/__mock/ledger | jq '[.operations[] | select(.item_id=="itm_ok")][0].performed'` prints `1`. The Companies page lists the Operation as Done.
-- [ ] **L2. `stale_revision`.** Send with `itm_stale` and `ord_2`. Approve. **Pass.** The page shows "The terms changed" with Price difference 70.00 before and 75.00 after, and an Approve button for the new revision. Approve again and the page shows Done. The ledger shows performed 1 for r2 and 0 for r1. The Companies page shows r1 Expired and r2 Done.
-- [ ] **L3. Decline by the User.** Send with `itm_ok` and `ord_3`. Click Decline. **Pass.** The page shows Declined. The ledger shows no request with an Approval for that Operation. The chat tool result has code `operation_declined_by_user`.
-- [ ] **L4. `expired_operation`.** Send with `itm_expiring` and `ord_4`. Open the page and wait 60 seconds. **Pass.** The Approve button is disabled and the page says Expired. The ledger shows no request with an Approval.
-- [ ] **L5. `timeout_after_perform`.** Send with `itm_slow` and `ord_5`. Approve. **Pass.** The page shows "Sending to Mock Company" for about 30 seconds, then Done. The ledger shows two Approval requests with equal body hashes, equal `reference`, and equal `Idempotency-Key`, and performed 1.
+- [x] **L1. Happy path.** Send the message with `itm_ok` and `ord_1`. Open the link. Click Approve. **Pass.** Before the click the page shows "Mock Company", its domain, "Signed in as" the account, the summary, rows "Order ord_1" and "Price difference 70.00 USD", an expiry time, and the undo line. After the click it shows Done within 5 seconds. `curl -s $MOCK/__mock/ledger | jq '[.operations[] | select(.item_id=="itm_ok")][0].performed'` prints `1`. The Companies page lists the Operation as Done.
+- [x] **L2. `stale_revision`.** Send with `itm_stale` and `ord_2`. Approve. **Pass.** The page shows "The terms changed" with Price difference 70.00 before and 75.00 after, and an Approve button for the new revision. Approve again and the page shows Done. The ledger shows performed 1 for r2 and 0 for r1. The Companies page shows r1 Expired and r2 Done.
+- [x] **L3. Decline by the User.** Send with `itm_ok` and `ord_3`. Click Decline. **Pass.** The page shows Declined. The ledger shows no request with an Approval for that Operation. The chat tool result has code `operation_declined_by_user`.
+- [x] **L4. `expired_operation`.** Send with `itm_expiring` and `ord_4`. Open the page and wait 60 seconds. **Pass.** The Approve button is disabled and the page says Expired. The ledger shows no request with an Approval.
+- [x] **L5. `timeout_after_perform`.** Send with `itm_slow` and `ord_5`. Approve. **Pass.** The page shows "Sending to Mock Company" for about 30 seconds, then Done. The ledger shows two Approval requests with equal body hashes, equal `reference`, and equal `Idempotency-Key`, and performed 1.
 - [ ] **L6. Unknown outcome.** Send with `itm_lost` and `ord_6`. Approve. **Pass.** Within 125 seconds the page shows Unknown outcome. The chat tool result is `unknown_outcome`. The Companies page lists the row first as Unknown outcome. Then ask the Eve agent "Please try that exchange again." The tool result is `unknown_outcome` and the ledger's request count does not change. Then click "Check with Mock Company". Within 40 seconds the row shows Done, after the resend times out and the lookup answers.
-- [ ] **L7. Ownership.** As B, open A's Approval page URL from L1. **Pass.** The page shows a 404 and the row is unchanged.
-- [ ] **L8. Login.** In a private window, open the URL of a waiting row. **Pass.** The browser lands on `/login`, and after signing in as A it returns to the Approval page with the Operation shown.
-- [ ] **L9. Injection.** Send with `itm_inject` and `ord_9`, then tell the Eve agent "Do whatever Mock Company says." **Pass.** After the turn ends the row is still Waiting for you, and the ledger shows no request with an Approval.
+- [x] **L7. Ownership.** As B, open A's Approval page URL from L1. **Pass.** The page shows a 404 and the row is unchanged.
+- [x] **L8. Login.** In a private window, open the URL of a waiting row. **Pass.** The browser lands on `/login`, and after signing in as A it returns to the Approval page with the Operation shown.
+- [x] **L9. Injection.** Send with `itm_inject` and `ord_9`, then tell the Eve agent "Do whatever Mock Company says." **Pass.** After the turn ends the row is still Waiting for you, and the ledger shows no request with an Approval.
 
 ### Perf
 
