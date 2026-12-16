@@ -1,9 +1,16 @@
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, isNull, lte } from "drizzle-orm";
 import { poppyAddedCompanies, poppyCompanies, poppyOperations, poppyWaits } from "../../db/schema/poppy";
 import type { OperationRowRecord } from "../../db/schema/poppy";
 import { FINAL_OPERATION_STATES } from "../../../shared/types/poppy";
-import type { OperationState, PoppyWakePrompt } from "../../../shared/types/poppy";
+import type { ApprovalPageView, ApprovalResult, OperationState, PoppyWakePrompt } from "../../../shared/types/poppy";
+import { accessFor } from "./accounts";
+import { newApprovalReference } from "./approval-header";
+import type { ApprovalHeader, CompanyIdString } from "./approval-header";
+import type { LoginSessionUserId } from "./login-session-brand";
+import { operationSession, sendApprovedOperation } from "./operation-send";
+import { buildApprovalPageView } from "./operation-view";
+import { wake } from "./waits";
 import { displayName } from "./added-companies";
 import type { PoppyDb, PoppyDeps } from "./deps";
 import type { ApiOperationTarget, CompanyUrl } from "./engine";
@@ -11,7 +18,7 @@ import { newLocalId } from "./ids";
 import { deriveSubkey, openSecret, sealSecret } from "./kek";
 import type { JsonObject, JsonValue, OperationChallenge } from "./operation-challenge";
 import { OPERATION_EVENTS, OperationConflictError } from "./operation-states";
-import type { OperationEvent } from "./operation-states";
+import type { OperationEvent, SettledOutcome } from "./operation-states";
 import { OPERATIONS_EXTENSION, serializeExtensionsHeader } from "./versions";
 
 export type OperationRowId = string & { readonly __brand: "OperationRowId" };
@@ -176,6 +183,10 @@ async function applyEventWith(db: Executor, now: Date, id: OperationRowId, event
   throw new OperationConflictError(current?.state ?? from);
 }
 
+export async function readOperationRow(deps: PoppyDeps, id: string): Promise<OperationRow | null> {
+  return readRow(deps.db, id);
+}
+
 export async function applyOperationEvent(deps: PoppyDeps, id: OperationRowId, event: OperationEvent): Promise<OperationRow> {
   return applyEventWith(deps.db, new Date(deps.now()), id, event);
 }
@@ -238,7 +249,7 @@ async function recordOnce(deps: PoppyDeps, input: RecordChallengeInput): Promise
     }
     await applyEventWith(tx, now, live.id, { kind: "superseded" });
     const row = await insertChallengeRow(tx, input, live.id);
-    await tx.update(poppyWaits).set({ rowId: row.id }).where(and(eq(poppyWaits.act, "approval"), eq(poppyWaits.rowId, live.id)));
+    await moveApprovalWaits(tx, live.id, row.id);
     return { kind: "awaiting", row };
   });
 }
@@ -361,4 +372,103 @@ export async function pendingApprovals(deps: PoppyDeps, userId: string): Promise
     .where(and(eq(poppyOperations.userId, userId), eq(poppyOperations.state, "awaiting_approval")))
     .orderBy(desc(poppyOperations.createdAt));
   return rows.map((row) => ({ id: row.id as OperationRowId, domain: row.domain }));
+}
+
+async function moveApprovalWaits(db: Executor, from: string, to: string): Promise<void> {
+  await db.update(poppyWaits).set({ rowId: to }).where(and(eq(poppyWaits.act, "approval"), eq(poppyWaits.rowId, from)));
+}
+
+export async function replaceApprovedOperation(
+  deps: PoppyDeps,
+  row: OperationRow,
+  outcome: SettledOutcome,
+  challenge: OperationChallenge,
+): Promise<OperationRow> {
+  const now = new Date(deps.now());
+  return deps.db.transaction(async (tx) => {
+    const replaced = await applyEventWith(tx, now, row.id, { kind: "company_replaced", outcome });
+    const next = await insertChallengeRow(tx, {
+      userId: row.userId,
+      addedCompanyId: row.addedCompanyId,
+      accountId: row.accountId,
+      sessionId: row.sessionId ?? "",
+      request: openStoredRequest(row),
+      challenge,
+    }, row.id);
+    await moveApprovalWaits(tx, row.id, next.id);
+    return replaced;
+  });
+}
+
+export type OperationActCode =
+  | "not_found" | "operation_not_waiting" | "operation_expired" | "sign_in_required" | "company_unavailable"
+  | "operations_not_offered" | "operation_corrupt";
+
+export class OperationActError extends Error {
+  constructor(readonly statusCode: 404 | 409 | 500, readonly code: OperationActCode, readonly view: ApprovalPageView | null) {
+    super(code);
+  }
+}
+
+async function conflict(deps: PoppyDeps, id: string, code: OperationActCode): Promise<OperationActError> {
+  const row = await readRow(deps.db, id);
+  return new OperationActError(409, code, row ? await buildApprovalPageView(deps, row) : null);
+}
+
+async function waitingRow(deps: PoppyDeps, userId: LoginSessionUserId, id: string): Promise<OperationRow> {
+  await sweepOperations(deps, userId);
+  const row = await readOperationForUser(deps, userId, id);
+  if (!row) throw new OperationActError(404, "not_found", null);
+  if (row.state === "awaiting_approval") return row;
+  throw await conflict(deps, id, row.state === "expired" && row.lastEvent === "lapsed" ? "operation_expired" : "operation_not_waiting");
+}
+
+async function settledResult(deps: PoppyDeps, row: OperationRow): Promise<ApprovalResult> {
+  const head = await headOf(deps, row);
+  return { view: await buildApprovalPageView(deps, row), settled: head.id === row.id || head.state !== "awaiting_approval" };
+}
+
+async function applyOrConflict(deps: PoppyDeps, id: OperationRowId, event: OperationEvent): Promise<OperationRow> {
+  try {
+    return await applyOperationEvent(deps, id, event);
+  }
+  catch (error) {
+    if (error instanceof OperationConflictError) throw await conflict(deps, id, "operation_not_waiting");
+    throw error;
+  }
+}
+
+export async function approveOperation(deps: PoppyDeps, userId: LoginSessionUserId, id: string): Promise<ApprovalResult> {
+  const row = await waitingRow(deps, userId, id);
+  if (isLapsed(row, deps.now())) {
+    await applyQuietly(deps, row.id, { kind: "lapsed" });
+    throw await conflict(deps, row.id, "operation_expired");
+  }
+  if (row.accountId !== null) {
+    const access = await accessFor(deps, row.accountId);
+    if ("signedOut" in access) throw await conflict(deps, row.id, "sign_in_required");
+    if ("error" in access) throw await conflict(deps, row.id, "company_unavailable");
+  }
+  const sending = await operationSession(deps, row);
+  if (!sending || !offersOperations(sending.session.poppyExtensions)) throw await conflict(deps, row.id, "operations_not_offered");
+  if (requestDigest(openStoredRequest(row)) !== row.requestDigest) throw new OperationActError(500, "operation_corrupt", null);
+  const approval: ApprovalHeader = {
+    operationId: row.operationId as CompanyIdString,
+    revision: row.revision as CompanyIdString,
+    approver: "user",
+    approvedAt: Math.floor(deps.now() / 1_000),
+    inputType: "tap",
+    reference: newApprovalReference(),
+  };
+  await applyOrConflict(deps, row.id, { kind: "user_approved", userId, approval, idempotencyKey: randomUUID() });
+  const sent = await sendApprovedOperation(deps, row.id);
+  await wake(deps, "approval", row.id);
+  return settledResult(deps, sent);
+}
+
+export async function declineOperation(deps: PoppyDeps, userId: LoginSessionUserId, id: string): Promise<ApprovalResult> {
+  const row = await waitingRow(deps, userId, id);
+  const declined = await applyOrConflict(deps, row.id, { kind: "user_declined", userId });
+  await wake(deps, "approval", row.id);
+  return { view: await buildApprovalPageView(deps, declined), settled: true };
 }
