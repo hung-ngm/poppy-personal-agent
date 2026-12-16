@@ -304,7 +304,7 @@ describe("companyRequest with a Session target", () => {
     expect(await start()).toMatchObject({ type: "answered", status: 201 });
     const [sent] = protocolRequests();
     expect(sent!.headers["poppy-version"]).toBe("1.0");
-    expect(sent!.headers["poppy-extensions"]).toBeUndefined();
+    expect(sent!.headers["poppy-extensions"]).toBe("\"operations\";v=\"3\"");
     const [session] = await deps.db.select().from(poppySessions);
     const rows = await deps.db.select().from(poppyWireLog).where(eq(poppyWireLog.step, "conversation_start"));
     expect(rows).toMatchObject([{ sessionId: session!.id, outcome: "answered", status: 201 }]);

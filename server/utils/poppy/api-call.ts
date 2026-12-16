@@ -31,6 +31,7 @@ import { findOperation, loadApiIndex, usesAllowedScheme } from "./openapi";
 import type { ApiIndex, ApiOperation } from "./openapi";
 import { decideAfterSend, SAFE_METHODS } from "./send-policy";
 import type { SendOutcome } from "./send-policy";
+import { declaredExtensionsFor, OPERATIONS_EXTENSION } from "./versions";
 
 export const SEARCH_LIMIT = 20;
 export const LISTING_SUMMARY_LIMIT = 100;
@@ -350,6 +351,19 @@ function answeredResult(
   };
 }
 
+const OPERATIONS_NOT_LISTED = "The Company needs the Poppy extension operations, which it does not list for this deployment.";
+
+function needsOperations(answer: Extract<CompanyAnswer, { type: "answered" }>): boolean {
+  if (answer.status !== 403) return false;
+  const { code, extension } = bodyError(answer.body);
+  return code === "extension_required" && extension === OPERATIONS_EXTENSION.name;
+}
+
+function listsOperations(company: CompanyRow): boolean {
+  return declaredExtensionsFor(company.document.extensions).some(({ name, version }) =>
+    name === OPERATIONS_EXTENSION.name && version === OPERATIONS_EXTENSION.version);
+}
+
 function outcomeOf(deps: PoppyDeps, answer: CompanyAnswer): SendOutcome {
   if (answer.type === "answered") {
     return { kind: "answered", status: answer.status, retryAfterMs: retryAfterMs(answer.headers.get("retry-after"), deps.now()) ?? null };
@@ -400,6 +414,7 @@ export async function callApi(deps: PoppyDeps, scope: PoppyCallScope, input: Pop
   let delaySoFarMs = 0;
   let resent = 0;
   let restarted = false;
+  let rediscovered = false;
   let accountId = followUp.kind === "send" ? followUp.accountId : input.account ?? null;
   let chosen = followUp.kind === "send";
   for (;;) {
@@ -468,6 +483,14 @@ export async function callApi(deps: PoppyDeps, scope: PoppyCallScope, input: Pop
       return { status: "unknown_outcome", reference: idempotencyKey ?? requestIdFor(deps.requestIdKey, scope, "api_call") };
     }
     if (outcome.kind === "answered" && outcome.status === 429) return rateLimited(outcome.retryAfterMs);
+    if (answer.type === "answered" && !rediscovered && needsOperations(answer)) {
+      rediscovered = true;
+      const fresh = await discoverCompany(deps, domain, { fresh: true, userId: scope.userId });
+      if (!fresh.ok || !listsOperations(fresh.company)) return apiError("extension_required", OPERATIONS_NOT_LISTED);
+      target.company = fresh.company;
+      resent++;
+      continue;
+    }
     if (answer.type === "answered") return answeredResult(domain, answer, resent);
     return outcome.kind === "no_answer"
       ? apiError("company_unavailable", "The Company did not answer.")

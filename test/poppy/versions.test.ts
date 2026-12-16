@@ -66,8 +66,9 @@ describe("declared extensions", () => {
     expect(declaredExtensionsFor(undefined, OPERATIONS)).toEqual([]);
   });
 
-  it("declares nothing with the P3 list", () => {
-    expect(declaredExtensionsFor({ operations: [{ version: "3" }] })).toEqual([]);
+  it("declares operations version 3 with the P7 list and nothing else", () => {
+    expect(declaredExtensionsFor({ operations: [{ version: "3" }] })).toEqual([{ name: "operations", version: "3" }]);
+    expect(declaredExtensionsFor({ operations: [{ version: "2" }], links: [{ version: "1" }] })).toEqual([]);
   });
 
   it("serializes the header as RFC 9651 Strings with a v parameter", () => {

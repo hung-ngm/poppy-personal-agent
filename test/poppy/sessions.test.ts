@@ -29,7 +29,7 @@ describe("ensureSession", () => {
     const [one, two] = await Promise.all([ensureSession(deps, scope, "1.0"), ensureSession(deps, scope, "1.0")]);
     expect(one.id).toBe(two.id);
     expect(await sessions()).toHaveLength(1);
-    expect(one).toMatchObject({ ...scope, poppyVersion: "1.0", poppyExtensions: "", endedAt: null });
+    expect(one).toMatchObject({ ...scope, poppyVersion: "1.0", poppyExtensions: "\"operations\";v=\"3\"", endedAt: null });
     expect(one.sid).toMatch(/^[A-Za-z0-9_-]{22}$/);
   });
 
@@ -56,11 +56,11 @@ describe("ensureSession", () => {
     const { deps, scope, sessions } = await setup();
     const staleId = newLocalId("pss");
     await deps.db.insert(poppySessions).values({
-      id: staleId, ...scope, sid: "sid_stale_0123456789ab", poppyVersion: "1.0", poppyExtensions: "\"operations\";v=\"3\"",
+      id: staleId, ...scope, sid: "sid_stale_0123456789ab", poppyVersion: "1.0", poppyExtensions: "",
     });
     const current = await ensureSession(deps, scope, "1.0");
     expect(current.id).not.toBe(staleId);
-    expect(current.poppyExtensions).toBe("");
+    expect(current.poppyExtensions).toBe("\"operations\";v=\"3\"");
     const [stale] = await deps.db.select().from(poppySessions).where(eq(poppySessions.id, staleId));
     expect(stale).toMatchObject({ endReason: "extensions_changed" });
     expect(stale!.endedAt).toBeInstanceOf(Date);
