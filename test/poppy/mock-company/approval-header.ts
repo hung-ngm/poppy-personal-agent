@@ -28,8 +28,11 @@ const BASE64 = /[A-Za-z0-9+/=]/;
 
 class Reader {
   position = 0;
+  readonly text: string;
 
-  constructor(readonly text: string) {}
+  constructor(text: string) {
+    this.text = text;
+  }
 
   peek(): string | undefined {
     return this.text[this.position];
