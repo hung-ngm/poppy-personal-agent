@@ -1,7 +1,6 @@
-import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import poppyMessageTool from "../../agent/tools/poppy_message";
-import { poppyConversations, poppyOperations } from "../../server/db/schema/poppy";
+import { poppyOperations } from "../../server/db/schema/poppy";
 import { findAddedCompany } from "../../server/utils/poppy/added-companies";
 import { callApi } from "../../server/utils/poppy/api-call";
 import { COMPANY_TEXT_LIMIT } from "../../server/utils/poppy/company-text";
@@ -15,6 +14,7 @@ import type { PoppyMessageData, PoppyToolResult } from "../../shared/types/poppy
 import { DISCLOSURES_EXTENSION, LINKS_EXTENSION, OPERATIONS_EXTENSION, serializeExtensionsHeader } from "../../server/utils/poppy/versions";
 import { expectNoViolations } from "./mock-company";
 import type { MockReply } from "./mock-company/conversations";
+import type { MockKnobs } from "./mock-company/knobs";
 import { INJECTION_NOTICE } from "./mock-company/message-extensions";
 import { fakeClock } from "./helpers/clock";
 import { companyWithAgent } from "./helpers/deps";
@@ -309,18 +309,16 @@ describe("links and disclosures in a conversation read", () => {
   const NOTICE = { text: PEANUTS };
   const LINK = { url: "https://mock.test/orders/ord_1/tracking?token=abc", title: "Tracking for order ord_1" };
 
-  async function conversationWith(reply: MockReply, declared = serializeExtensionsHeader(BOTH)) {
-    const { mock, deps } = await companyWithAgent({ clock: fakeClock() });
+  async function conversationWith(reply: MockReply, knobs: Partial<MockKnobs> = {}) {
+    const { mock, deps } = await companyWithAgent({ knobs, clock: fakeClock() });
     const userId = await insertUser(deps.db, "alice");
     await markAdded(deps, userId, COMPANY);
     const found = (await findAddedCompany(deps, userId, COMPANY))!;
     const call = (callId: string) => ({ userId, eveSessionId: "eve_1", callId, added: found.added, company: found.company });
     const started = await startConversation(deps, call("c1"), "Hello", "k0");
     const committed = await commitRead(deps, started.conversation, "k0");
-    const [row] = await deps.db.update(poppyConversations).set({ poppyExtensions: declared })
-      .where(eq(poppyConversations.id, committed.id)).returning();
     mock.agent.push(reply);
-    const send = (textBudget: number) => sendMessage(deps, call("c2"), row!, "Tell me more", "k1", textBudget);
+    const send = (textBudget: number) => sendMessage(deps, call("c2"), committed, "Tell me more", "k1", textBudget);
     return { deps, mock, call, send };
   }
 
@@ -338,11 +336,14 @@ describe("links and disclosures in a conversation read", () => {
   });
 
   it("reads neither extension when the conversation's Session declared neither", async () => {
-    const { send } = await conversationWith(
+    const { mock, send } = await conversationWith(
       { text: "Your order shipped.", extensions: { links: { items: [LINK] }, disclosures: { items: [NOTICE] } } },
-      serializeExtensionsHeader([OPERATIONS_EXTENSION]),
+      { links: false, disclosures: false },
     );
-    expect((await send(COMPANY_TEXT_LIMIT)).companyText.map((item) => item.text)).toEqual(["Company agent: Your order shipped."]);
+    const step = await send(COMPANY_TEXT_LIMIT);
+    expect(step.conversation.poppyExtensions).toBe(serializeExtensionsHeader([OPERATIONS_EXTENSION]));
+    expect(mock.ledger().requests.at(-1)!.extensions).toBe(serializeExtensionsHeader([OPERATIONS_EXTENSION]));
+    expect(step.companyText.map((item) => item.text)).toEqual(["Company agent: Your order shipped."]);
   });
 
   it("keeps disclosures whole when the cap cuts the message text", async () => {

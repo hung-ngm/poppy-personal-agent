@@ -84,7 +84,7 @@ Sources use short names. LNK is `repos/personal-agent-protocol/content/versions/
    ];
    ```
 
-   For a Company that lists all three, the value becomes `"operations";v="3", "links";v="1", "disclosures";v="1"`, the order of SPEC:416. P3's `ensureSession` moves new work at each Company to a new Session with the new value (R16). A conversation started before the deploy may then answer `version_mismatch`, and P3 tells the model to start a new conversation, which R17 allows.
+   For a Company that lists all three, the value becomes `"operations";v="3", "links";v="1", "disclosures";v="1"`, the order of SPEC:416. P3's `ensureSession` moves new work at each Company to a new Session with the new value (R16). A conversation started before the deploy keeps the value it started in, so its next request stops with `extensions_changed` before anything is sent, and the model is told to start a new conversation, which R17 allows.
 
 2. Create `server/utils/poppy/message-extensions.ts` with the types and the reader.
 
@@ -136,7 +136,7 @@ Sources use short names. LNK is `repos/personal-agent-protocol/content/versions/
    - All links become one `CompanyText` item. Its first line is "Links in this message, each as title, then the domain it goes to". Each following line is the link's number, its title or "(no title)", the domain in parentheses, and the `href`. A link with `queryRemoved` adds "(link parameters removed)". A link with `show_marked` adds "(not on {company domain})".
    - The `CompanyText` items are the fence. They are built with P3's `toCompanyText`, so the README's rules apply, and the result stays within `COMPANY_TEXT_LIMIT`.
 
-4. Edit `conversations.ts` (P3). For each Company message it returns, call `readMessageExtensions` with the Session's declared list and the Company's domain. The declared list is each `SUPPORTED_EXTENSIONS` entry whose `serializeExtensionsHeader([entry])` appears in the Session's `poppyExtensions`. Put the items into the `poppy_message` result in this order. First the disclosure items, then the message text P3 already returns, then the links item. `budgetCompanyText` is P3's owner-written piece, so P8 does not rely on how it cuts. P8 subtracts the length of the disclosure items from the text budget and passes only the message and links items to `budgetCompanyText`, so disclosures survive whole unless they alone exceed `COMPANY_TEXT_LIMIT`.
+4. Edit `conversations.ts` (P3). For each Company message it returns, call `readMessageExtensions` with the Session's declared list and the Company's domain. The declared list is each `SUPPORTED_EXTENSIONS` entry whose `serializeExtensionsHeader([entry])` appears in the conversation's `poppyExtensions`. Every conversation request passes that value as `extensions`, so a read is always parsed with the value it was sent under. When the live Session's value differs, including after a `session_ended` restart, the engine answers `stopped: extensions_changed` and sends nothing (R14, R16, R17). Put the items into the `poppy_message` result in this order. First the disclosure items, then the message text P3 already returns, then the links item. `budgetCompanyText` is P3's owner-written piece, so P8 does not rely on how it cuts. P8 subtracts the length of the disclosure items from the text budget and passes only the message and links items to `budgetCompanyText`, so disclosures survive whole unless they alone exceed `COMPANY_TEXT_LIMIT`.
 
 5. In `agent/tools/poppy_message.ts`, add three lines to the description.
 

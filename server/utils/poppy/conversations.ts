@@ -62,7 +62,7 @@ export const CONVERSATION_ERRORS = {
   version_unsupported: "The Company no longer supports the protocol version in use.",
   rate_limited: "The Company asked to wait before the next request.",
   too_large: "The Company's answer was too large.",
-  extensions_changed: "The Company's Poppy extensions changed during the Session.",
+  extensions_changed: "The Company's Poppy extensions changed since this conversation started, so nothing was sent. Start a new conversation.",
 } as const;
 
 export type ConversationErrorCode = keyof typeof CONVERSATION_ERRORS;
@@ -208,7 +208,12 @@ function readQuery(cursor: string | null, waitSeconds: number): Record<string, s
   return { ...(cursor === null ? {} : { cursor }), wait: String(Math.max(0, Math.floor(waitSeconds))) };
 }
 
-function request(deps: PoppyDeps, call: ConversationCall, input: { step: WireStep; url: CompanyUrl; body?: string; holdSeconds?: number }) {
+function request(
+  deps: PoppyDeps,
+  call: ConversationCall,
+  conversation: ConversationRow,
+  input: { step: WireStep; url: CompanyUrl; body?: string; holdSeconds?: number },
+) {
   return companyRequest(deps, {
     step: input.step,
     method: input.body === undefined ? "GET" : "POST",
@@ -220,6 +225,7 @@ function request(deps: PoppyDeps, call: ConversationCall, input: { step: WireSte
     company: call.added.requestedDomain,
     userId: call.userId,
     target: targetFor(call),
+    extensions: conversation.poppyExtensions,
     ...(call.accountId ? { auth: { kind: "account" as const, accountId: call.accountId } } : {}),
   });
 }
@@ -265,7 +271,7 @@ async function readPages(
   while (pages.length < MAX_PAGES && (pages.length === 0 || pages.at(-1)!.hasMore)) {
     const cursor = pages.at(-1)?.cursor ?? startCursor;
     const started = deps.now();
-    const answer = await request(deps, call, {
+    const answer = await request(deps, call, conversation, {
       step: "conversation_events",
       url: conversationUrl(conversation, "/{conversation}/events", readQuery(cursor, pages.length === 0 ? holdSeconds : 0)),
       holdSeconds: pages.length === 0 ? holdSeconds : 0,
@@ -484,7 +490,7 @@ export async function sendMessage(
   if (!sending) throw new ConversationFailure("conversation_busy");
 
   const body = messageBody(requestId, text, sending.cursor);
-  const post = (cursor: string | null) => request(deps, call, {
+  const post = (cursor: string | null) => request(deps, call, sending, {
     step: starting ? "conversation_start" : "conversation_message",
     url: conversationUrl(sending, starting ? undefined : "/{conversation}/messages", readQuery(cursor, POST_WAIT_S)),
     body,
@@ -569,7 +575,7 @@ export async function startConversation(
 export async function closeConversation(deps: PoppyDeps, call: ConversationCall, conversation: ConversationRow): Promise<ConversationRow> {
   if (conversation.closed || conversation.working || conversation.companyConversationId === null) return conversation;
   const requestId = requestIdFor(deps.requestIdKey, call, "close");
-  const answer = await request(deps, call, {
+  const answer = await request(deps, call, conversation, {
     step: "conversation_close",
     url: conversationUrl(conversation, "/{conversation}/close", {}),
     body: JSON.stringify({ id: requestId }),

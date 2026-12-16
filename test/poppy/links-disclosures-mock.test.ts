@@ -1,9 +1,10 @@
 import { decodeJwt } from "jose";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { poppySessions } from "../../server/db/schema/poppy";
+import { poppyConversations, poppySessions } from "../../server/db/schema/poppy";
 import { findAddedCompany } from "../../server/utils/poppy/added-companies";
-import { startConversation } from "../../server/utils/poppy/conversations";
+import { COMPANY_TEXT_LIMIT } from "../../server/utils/poppy/company-text";
+import { ConversationFailure, readEvents, sendMessage, startConversation } from "../../server/utils/poppy/conversations";
 import type { ConversationStep } from "../../server/utils/poppy/conversations";
 import { discoverCompany } from "../../server/utils/poppy/discovery";
 import { LINKS_HEADING, MAX_LINKS } from "../../server/utils/poppy/message-extensions";
@@ -48,7 +49,11 @@ async function setup(knobs: Partial<MockKnobs> = {}) {
     const call = { userId, eveSessionId: "eve_1", callId: `call_${++calls}`, added: found.added, company: found.company };
     return startConversation(deps, call, text, `k${calls}`);
   };
-  return { deps, ask, mock: made.mock };
+  const callFor = async () => {
+    const found = (await findAddedCompany(deps, userId, "mock.test"))!;
+    return { userId, eveSessionId: "eve_1", callId: `call_${++calls}`, added: found.added, company: found.company };
+  };
+  return { deps, ask, callFor, mock: made.mock };
 }
 
 const texts = (step: ConversationStep) => step.companyText.map((item) => item.text);
@@ -110,6 +115,50 @@ describe("links and disclosures against the Mock Company", () => {
       "Company agent: Order ord_1 shipped this morning and should arrive Thursday. "
       + "Tracking for order ord_1: https://mock.test/orders/ord_1/tracking Return policy: https://mock.test/help/returns",
     ]);
+  });
+});
+
+describe("a conversation keeps the Poppy-Extensions value it started in", () => {
+  const conversationRequests = (company: MockCompany) => company.requests.filter((request) => request.path.startsWith("/poppy/conversations"));
+
+  async function changeListing(knobs: Partial<MockKnobs>, change: Partial<MockKnobs>) {
+    const made = await setup(knobs);
+    const started = await startConversation(made.deps, await made.callFor(), "Hello", "k_start");
+    Object.assign(made.mock.knobs, change);
+    expect(await discoverCompany(made.deps, "mock.test", { fresh: true, userId: null })).toMatchObject({ ok: true });
+    return { ...made, conversation: started.conversation, sentBefore: conversationRequests(made.mock).length };
+  }
+
+  async function expectStranded(made: Awaited<ReturnType<typeof changeListing>>) {
+    const fresh = async () => (await made.deps.db.select().from(poppyConversations).where(eq(poppyConversations.id, made.conversation.id)))[0]!;
+    const call = await made.callFor();
+    const send = async () => sendMessage(made.deps, call, await fresh(), "Ask whether the trail bar has allergens.", "k_send");
+    await expect(send()).rejects.toMatchObject({ code: "extensions_changed", message: expect.stringContaining("Start a new conversation") });
+    await expect(send()).rejects.toMatchObject({ code: "extensions_changed" });
+    const read = await readEvents(made.deps, await made.callFor(), await fresh(), { commit: null, read: "k_read" }, COMPANY_TEXT_LIMIT, 0)
+      .catch((error: unknown) => error);
+    expect(read).toBeInstanceOf(ConversationFailure);
+    expect(read).toMatchObject({ code: "extensions_changed" });
+    expect(conversationRequests(made.mock)).toHaveLength(made.sentBefore);
+    expect((await fresh()).lastRequest).toBeNull();
+  }
+
+  it("sends nothing in a conversation started without disclosures once the Company lists them, and a new conversation shows the notice", async () => {
+    const made = await changeListing({ disclosures: false }, { disclosures: true });
+    expect(made.conversation.poppyExtensions).toBe(WITHOUT_DISCLOSURES);
+    await expectStranded(made);
+
+    const step = await made.ask("Ask whether the trail bar has allergens.");
+    expect(made.mock.ledger().requests.at(-1)!.extensions).toBe(ALL_THREE);
+    expect(texts(step)[0]).toBe(`Disclosure from Mock Company\n${TRAIL_BAR_NOTICE}`);
+  });
+
+  it("sends nothing in a conversation started with disclosures once the Company stops listing them, so no undeclared notice is shown", async () => {
+    const made = await changeListing({}, { disclosures: false });
+    expect(made.conversation.poppyExtensions).toBe(ALL_THREE);
+    made.mock.agent.push({ text: "reply", extensions: { disclosures: { items: [{ text: "UNDECLARED NOTICE" }] } } });
+    await expectStranded(made);
+    expect(made.mock.agent).toHaveLength(1);
   });
 });
 
