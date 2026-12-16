@@ -1,10 +1,20 @@
-import { describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { poppyConversations } from "../../server/db/schema/poppy";
+import { findAddedCompany } from "../../server/utils/poppy/added-companies";
 import { COMPANY_TEXT_LIMIT } from "../../server/utils/poppy/company-text";
+import { commitRead, declaredInSession, readEvents, sendMessage, startConversation } from "../../server/utils/poppy/conversations";
 import {
   disclosureCompanyText, LINKS_HEADING, linkDisplay, linksCompanyText, MAX_LINKS, MAX_TITLE_CHARS, readMessageExtensions,
 } from "../../server/utils/poppy/message-extensions";
 import type { SafeLink } from "../../server/utils/poppy/message-extensions";
-import { DISCLOSURES_EXTENSION, LINKS_EXTENSION, OPERATIONS_EXTENSION } from "../../server/utils/poppy/versions";
+import { DISCLOSURES_EXTENSION, LINKS_EXTENSION, OPERATIONS_EXTENSION, serializeExtensionsHeader } from "../../server/utils/poppy/versions";
+import { expectNoViolations } from "./mock-company";
+import type { MockReply } from "./mock-company/conversations";
+import { fakeClock } from "./helpers/clock";
+import { companyWithAgent } from "./helpers/deps";
+import { withPoppyEnv } from "./helpers/env";
+import { insertUser, markAdded } from "./helpers/fixtures";
 
 const BOTH = [OPERATIONS_EXTENSION, LINKS_EXTENSION, DISCLOSURES_EXTENSION];
 const COMPANY = "mock.test";
@@ -272,5 +282,81 @@ describe("Company text for links and disclosures", () => {
     expect(item.text.length).toBeLessThanOrEqual(COMPANY_TEXT_LIMIT);
     expect(item.truncated).toBe(true);
     for (const line of item.text.split("\n").slice(1)) expect(links.some((entry) => line.endsWith(entry.href))).toBe(true);
+  });
+});
+
+describe("declaredInSession", () => {
+  it("lists each supported Poppy extension the Session value declares", () => {
+    expect(declaredInSession(serializeExtensionsHeader(BOTH))).toEqual(BOTH);
+    expect(declaredInSession("\"operations\";v=\"3\"")).toEqual([OPERATIONS_EXTENSION]);
+    expect(declaredInSession("\"example.com/links\";v=\"1\", \"disclosures\";v=\"2\"")).toEqual([]);
+    expect(declaredInSession("")).toEqual([]);
+  });
+});
+
+describe("links and disclosures in a conversation read", () => {
+  let env: Awaited<ReturnType<typeof withPoppyEnv>>;
+  beforeAll(async () => {
+    env = await withPoppyEnv();
+  });
+  afterAll(() => env.restore());
+
+  const NOTICE = { text: PEANUTS };
+  const LINK = { url: "https://mock.test/orders/ord_1/tracking?token=abc", title: "Tracking for order ord_1" };
+
+  async function conversationWith(reply: MockReply, declared = serializeExtensionsHeader(BOTH)) {
+    const { mock, deps } = await companyWithAgent({ clock: fakeClock() });
+    const userId = await insertUser(deps.db, "alice");
+    await markAdded(deps, userId, COMPANY);
+    const found = (await findAddedCompany(deps, userId, COMPANY))!;
+    const call = (callId: string) => ({ userId, eveSessionId: "eve_1", callId, added: found.added, company: found.company });
+    const started = await startConversation(deps, call("c1"), "Hello", "k0");
+    const committed = await commitRead(deps, started.conversation, "k0");
+    const [row] = await deps.db.update(poppyConversations).set({ poppyExtensions: declared })
+      .where(eq(poppyConversations.id, committed.id)).returning();
+    mock.agent.push(reply);
+    const send = (textBudget: number) => sendMessage(deps, call("c2"), row!, "Tell me more", "k1", textBudget);
+    return { deps, mock, call, send };
+  }
+
+  it("puts the disclosure items first, then the message text, then the links item", async () => {
+    const { mock, send } = await conversationWith({ text: "Your order shipped.", extensions: { links: { items: [LINK] }, disclosures: { items: [NOTICE, { text: "Contains milk." }] } } });
+    const step = await send(COMPANY_TEXT_LIMIT);
+    expect(step.companyText.map((item) => item.text)).toEqual([
+      `Disclosure from Mock Company\n${PEANUTS}`,
+      "Disclosure from Mock Company\nContains milk.",
+      "Company agent: Your order shipped.",
+      `${LINKS_HEADING}\n1. Tracking for order ord_1 (mock.test) https://mock.test/orders/ord_1/tracking (link parameters removed)`,
+    ]);
+    expect(step.companyText.every((item) => item.source === "company" && item.company === COMPANY)).toBe(true);
+    expectNoViolations(mock);
+  });
+
+  it("reads neither extension when the conversation's Session declared neither", async () => {
+    const { send } = await conversationWith(
+      { text: "Your order shipped.", extensions: { links: { items: [LINK] }, disclosures: { items: [NOTICE] } } },
+      serializeExtensionsHeader([OPERATIONS_EXTENSION]),
+    );
+    expect((await send(COMPANY_TEXT_LIMIT)).companyText.map((item) => item.text)).toEqual(["Company agent: Your order shipped."]);
+  });
+
+  it("keeps disclosures whole when the cap cuts the message text", async () => {
+    const { send } = await conversationWith({ text: "x".repeat(COMPANY_TEXT_LIMIT), extensions: { links: { items: [LINK] }, disclosures: { items: [NOTICE] } } });
+    const step = await send(COMPANY_TEXT_LIMIT);
+    const [disclosure, message, ...rest] = step.companyText;
+    expect(disclosure).toEqual({ source: "company", company: COMPANY, text: `Disclosure from Mock Company\n${PEANUTS}`, truncated: false });
+    expect(message).toMatchObject({ truncated: true });
+    expect(disclosure!.text.length + message!.text.length).toBe(COMPANY_TEXT_LIMIT);
+    expect(rest).toEqual([]);
+    expect(step.deferredText).toBe(false);
+  });
+
+  it("defers a message whose disclosures do not fit what is left of the budget, then returns them whole", async () => {
+    const { deps, call, send } = await conversationWith({ text: "Short.", extensions: { disclosures: { items: [NOTICE] } } });
+    const step = await send(40);
+    expect(step.companyText).toEqual([]);
+    expect(step.deferredText).toBe(true);
+    const next = await readEvents(deps, call("c2"), step.conversation, { commit: "k1", read: "k2" }, COMPANY_TEXT_LIMIT, 0);
+    expect(next.companyText.map((item) => item.text)).toEqual([`Disclosure from Mock Company\n${PEANUTS}`, "Company agent: Short."]);
   });
 });

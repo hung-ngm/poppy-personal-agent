@@ -10,8 +10,11 @@ import { ACCOUNT_NOT_THE_CALLERS, companyErrorCode, companyRequest } from "./eng
 import type { CompanyAnswer, CompanyUrl, SessionTarget, WireStep } from "./engine";
 import { parseJsonStrict } from "./fetch";
 import { newLocalId, PROTOCOL_ID, requestIdFor } from "./ids";
+import { disclosureCompanyText, linksCompanyText, readMessageExtensions } from "./message-extensions";
+import type { CompanyLabel } from "./message-extensions";
 import { ensureSession } from "./sessions";
-import { declaredExtensionsFor, implementedFor, OPERATIONS_EXTENSION } from "./versions";
+import { declaredExtensionsFor, implementedFor, OPERATIONS_EXTENSION, serializeExtensionsHeader, SUPPORTED_EXTENSIONS } from "./versions";
+import type { DeclaredExtension } from "./versions";
 
 export type ConversationCall = PoppyCallScope & { added: AddedCompanyRow; company: CompanyRow; accountId?: string | null };
 
@@ -283,8 +286,22 @@ async function readPages(
 }
 
 type EventEntry = {
-  id: string; known: boolean; text: CompanyText | null; signIn: boolean; signInScopes: string[] | null; direct: boolean; operation: boolean;
+  id: string;
+  known: boolean;
+  disclosures: CompanyText[];
+  texts: CompanyText[];
+  signIn: boolean;
+  signInScopes: string[] | null;
+  direct: boolean;
+  operation: boolean;
 };
+
+const textLength = (items: readonly CompanyText[]) => items.reduce((sum, item) => sum + item.text.length, 0);
+
+export function declaredInSession(poppyExtensions: string): DeclaredExtension[] {
+  const members = poppyExtensions.split(", ");
+  return SUPPORTED_EXTENSIONS.filter((entry) => members.includes(serializeExtensionsHeader([entry])));
+}
 
 function declaresOperations(company: CompanyRow): boolean {
   return declaredExtensionsFor(company.document.extensions).some(({ name }) => name === OPERATIONS_EXTENSION.name);
@@ -295,22 +312,29 @@ function carriesOperation(message: JsonObject): boolean {
   return isObject(extensions) && isObject(extensions.operations) && isObject(extensions.operations.operation);
 }
 
-function entriesFor(call: ConversationCall, conversation: ConversationRow, pages: readonly ReadPage[]): EventEntry[] {
+function entriesFor(deps: PoppyDeps, call: ConversationCall, conversation: ConversationRow, pages: readonly ReadPage[]): EventEntry[] {
   const known = new Set(conversation.handledEventIds);
   const sent = new Set(conversation.sentRequestIds);
   const company = call.added.requestedDomain;
+  const label: CompanyLabel = { name: call.company.name, domain: company };
+  const declared = declaredInSession(conversation.poppyExtensions);
   const operations = declaresOperations(call.company);
   const entries: EventEntry[] = [];
   for (const event of pages.flatMap((page) => page.events)) {
     if (!isObject(event)) continue;
     const id = protocolId(event.id);
     if (id === null) continue;
-    const entry: EventEntry = { id, known: known.has(id), text: null, signIn: false, signInScopes: null, direct: false, operation: false };
+    const entry: EventEntry = {
+      id, known: known.has(id), disclosures: [], texts: [], signIn: false, signInScopes: null, direct: false, operation: false,
+    };
     known.add(id);
     entries.push(entry);
     if (entry.known) continue;
     if (event.type === "message" && isObject(event.message) && !sent.has(String(event.message.id))) {
-      entry.text = toCompanyText(company, messageText(event.message as CompanyMessage));
+      const extensions = readMessageExtensions(event.message, declared, company, deps.config.loopbackEntry);
+      const links = linksCompanyText(label, extensions.links);
+      entry.disclosures = disclosureCompanyText(label, extensions.disclosures);
+      entry.texts = [toCompanyText(company, messageText(event.message as CompanyMessage)), ...(links === null ? [] : [links])];
       entry.operation = operations && carriesOperation(event.message);
     }
     if (event.type === "authorization") {
@@ -320,10 +344,33 @@ function entriesFor(call: ConversationCall, conversation: ConversationRow, pages
     if (event.type === "user_requested") {
       entry.direct = true;
       const reason = typeof event.reason === "string" ? event.reason : "";
-      entry.text = toCompanyText(company, `Company request to talk with the User directly: ${reason}`);
+      entry.texts = [toCompanyText(company, `Company request to talk with the User directly: ${reason}`)];
     }
   }
   return entries;
+}
+
+function budgetEntries(entries: readonly EventEntry[], textBudget: number): { kept: Map<EventEntry, CompanyText[]>; deferred: Set<EventEntry> } {
+  const kept = new Map<EventEntry, CompanyText[]>();
+  const withText = entries.filter((entry) => entry.disclosures.length + entry.texts.length > 0);
+  const deferFrom = (index: number) => ({ kept, deferred: new Set(withText.slice(index)) });
+  let left = Math.max(0, textBudget);
+  for (const [index, entry] of withText.entries()) {
+    const disclosureLength = textLength(entry.disclosures);
+    const needed = disclosureLength + textLength(entry.texts);
+    if (needed <= left) {
+      kept.set(entry, [...entry.disclosures, ...entry.texts]);
+      left -= needed;
+      continue;
+    }
+    const wholeBudget = textBudget >= COMPANY_TEXT_LIMIT;
+    if (index > 0 || left === 0 || (disclosureLength >= left && !wholeBudget)) return deferFrom(index);
+    const disclosures = budgetCompanyText(entry.disclosures, left).filter((item) => item !== null);
+    const rest = budgetCompanyText(entry.texts, left - textLength(disclosures)).filter((item) => item !== null);
+    kept.set(entry, [...disclosures, ...rest]);
+    left -= textLength(disclosures) + textLength(rest);
+  }
+  return { kept, deferred: new Set() };
 }
 
 async function handleRead(
@@ -335,12 +382,10 @@ async function handleRead(
   textBudget: number,
   answerNeed: string[] | null = null,
 ): Promise<ConversationStep> {
-  const entries = entriesFor(call, conversation, read.pages);
-  const withText = entries.filter((entry) => entry.text !== null);
-  const budgeted = budgetCompanyText(withText.map((entry) => entry.text!), textBudget);
-  const kept = new Map(withText.map((entry, index) => [entry, budgeted[index] ?? null]));
-  const deferredIndex = entries.findIndex((entry) => kept.has(entry) && kept.get(entry) === null);
-  const handled = entries.filter((entry) => !entry.known && !(kept.has(entry) && kept.get(entry) === null));
+  const entries = entriesFor(deps, call, conversation, read.pages);
+  const { kept, deferred } = budgetEntries(entries, textBudget);
+  const deferredIndex = entries.findIndex((entry) => deferred.has(entry));
+  const handled = entries.filter((entry) => !entry.known && !deferred.has(entry));
 
   const last = read.pages.at(-1)!;
   const cursor = deferredIndex === -1
@@ -356,10 +401,7 @@ async function handleRead(
   });
   return {
     conversation: row,
-    companyText: handled.flatMap((entry) => {
-      const text = kept.get(entry);
-      return text ? [text] : [];
-    }),
+    companyText: handled.flatMap((entry) => kept.get(entry) ?? []),
     signInRequested: answerNeed !== null || handled.some((entry) => entry.signIn),
     signInScopes: neededScopes(answerNeed, handled),
     directRequested: handled.some((entry) => entry.direct),
