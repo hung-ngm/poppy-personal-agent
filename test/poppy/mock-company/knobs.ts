@@ -1,4 +1,5 @@
 import type { MockBreak } from "./breaks.ts";
+import type { MessageBreak } from "./message-extensions.ts";
 
 export type MockAuthOptions = {
   par: "off" | "optional" | "required";
@@ -67,6 +68,9 @@ export type MockKnobs = MockAuthOptions & {
   authDisabled: boolean;
   authorizationCodeGrant: boolean;
   operations: boolean;
+  links: boolean;
+  disclosures: boolean;
+  messageBreaks: MessageBreak[];
 };
 
 export const DEFAULT_KNOBS: MockKnobs = {
@@ -116,6 +120,9 @@ export const DEFAULT_KNOBS: MockKnobs = {
   authDisabled: false,
   authorizationCodeGrant: true,
   operations: true,
+  links: true,
+  disclosures: true,
+  messageBreaks: [],
   par: "optional",
   dpop: "on",
   rotateRefreshTokens: false,

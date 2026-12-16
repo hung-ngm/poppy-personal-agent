@@ -140,7 +140,9 @@ export function createMockCompany(options: {
   const challengeHeader = (scope: string) => auth.challengeHeader(scope);
   const shop = createShopApi({ knobs, hosts, challengeHeader });
   const operations = createOperations({ knobs, now: clock.now, sleep: clock.sleep, violate });
-  const conversations = createConversations({ knobs, now: clock.now, sleep: clock.sleep, endpoint: hosts.conversationEndpoint, agent, violate });
+  const conversations = createConversations({
+    knobs, now: clock.now, sleep: clock.sleep, endpoint: hosts.conversationEndpoint, linkHost: hosts.company, agent, violate,
+  });
 
   const isSessionDestination = (url: URL) => {
     const endpoint = hosts.conversationEndpoint.replace(/\/+$/, "");

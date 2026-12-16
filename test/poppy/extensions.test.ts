@@ -28,7 +28,7 @@ afterEach(() => {
 });
 
 async function setup(knobs: Partial<MockKnobs> = {}) {
-  const made = await companyWithAgent({ knobs, clock: fakeClock() });
+  const made = await companyWithAgent({ knobs: { links: false, disclosures: false, ...knobs }, clock: fakeClock() });
   mock = made.mock;
   const { deps } = made;
   const alice = await insertUser(deps.db, "alice");
