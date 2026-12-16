@@ -106,6 +106,27 @@ describe("links and disclosures against the Mock Company", () => {
     expect(later).not.toContain(oldSid);
   });
 
+  it("drops no disclosure when the disclosures alone exceed the Company text limit, and marks each one it cuts", async () => {
+    const { ask, mock: company } = await setup();
+    const notices = ["A".repeat(4_000), "B".repeat(4_000), "Third notice"];
+    company.agent.push({ text: "The actual answer.", extensions: { disclosures: { items: notices.map((text) => ({ text })) } } });
+    const step = await ask("Hello");
+
+    expect(step.deferredText).toBe(false);
+    const disclosures = step.companyText.filter((item) => item.text.startsWith("Disclosure from Mock Company\n"));
+    expect(disclosures).toHaveLength(notices.length);
+    for (const [index, notice] of notices.entries()) {
+      const whole = `Disclosure from Mock Company\n${notice}`;
+      const item = disclosures[index]!;
+      if (item.truncated) expect(whole.startsWith(item.text)).toBe(true);
+      else expect(item.text).toBe(whole);
+    }
+    expect(disclosures[2]).toMatchObject({ text: "Disclosure from Mock Company\nThird notice", truncated: false });
+    expect(disclosures.slice(0, 2).every((item) => item.truncated)).toBe(true);
+    expect(texts(step)).toContain("Company agent: The actual answer.");
+    expect(texts(step).join("").length).toBeLessThanOrEqual(COMPANY_TEXT_LIMIT);
+  });
+
   it("writes the links into text for a Session that did not declare links", async () => {
     const { ask, mock: company } = await setup({ links: false });
     const step = await ask("What is the tracking link for order ord_1?");

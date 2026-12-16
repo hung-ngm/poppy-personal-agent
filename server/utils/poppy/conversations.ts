@@ -356,6 +356,19 @@ function entriesFor(deps: PoppyDeps, call: ConversationCall, conversation: Conve
   return entries;
 }
 
+function cutToFairShares(items: readonly CompanyText[], limit: number): CompanyText[] {
+  const shortestFirst = [...items.keys()].sort((a, b) => items[a]!.text.length - items[b]!.text.length);
+  const cut = [...items];
+  let left = Math.max(0, limit);
+  for (const [rank, index] of shortestFirst.entries()) {
+    const item = items[index]!;
+    const share = Math.floor(left / (items.length - rank));
+    if (item.text.length > share) cut[index] = { ...item, text: item.text.slice(0, share), truncated: true };
+    left -= cut[index]!.text.length;
+  }
+  return cut;
+}
+
 function budgetEntries(entries: readonly EventEntry[], textBudget: number): { kept: Map<EventEntry, CompanyText[]>; deferred: Set<EventEntry> } {
   const kept = new Map<EventEntry, CompanyText[]>();
   const withText = entries.filter((entry) => entry.disclosures.length + entry.texts.length > 0);
@@ -371,10 +384,11 @@ function budgetEntries(entries: readonly EventEntry[], textBudget: number): { ke
     }
     const wholeBudget = textBudget >= COMPANY_TEXT_LIMIT;
     if (index > 0 || left === 0 || (disclosureLength >= left && !wholeBudget)) return deferFrom(index);
-    const disclosures = budgetCompanyText(entry.disclosures, left).filter((item) => item !== null);
-    const rest = budgetCompanyText(entry.texts, left - textLength(disclosures)).filter((item) => item !== null);
-    kept.set(entry, [...disclosures, ...rest]);
-    left -= textLength(disclosures) + textLength(rest);
+    const items = disclosureLength < left
+      ? [...entry.disclosures, ...budgetCompanyText(entry.texts, left - disclosureLength).filter((item) => item !== null)]
+      : cutToFairShares([...entry.disclosures, ...entry.texts], left);
+    kept.set(entry, items);
+    left -= textLength(items);
   }
   return { kept, deferred: new Set() };
 }
