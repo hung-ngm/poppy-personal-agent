@@ -245,7 +245,7 @@ describe("searchApi", () => {
   it("lists at most 20 operations as Company text and never the raw document", async () => {
     const { deps, scope } = await setup();
     const result = ok(await searchApi(deps, scope, { domain: "mock.test" }));
-    expect(result.data).toEqual({ apis: 1, total: 10, matched: 10, shown: 10, detail: false });
+    expect(result.data).toEqual({ apis: 1, total: 12, matched: 12, shown: 12, detail: false });
     const [listing] = result.companyText;
     expect(listing!.text.split("\n")).toEqual([
       "API 0: Shop API: search products, add them to the cart, read orders.",
@@ -254,6 +254,8 @@ describe("searchApi", () => {
       "POST /cart/items  addToCart  signed-out  Add a product to the cart",
       "GET /orders  listOrders  signed-in  List your orders",
       "POST /orders/{id}/note  addOrderNote  signed-in  Add a note to one of your orders",
+      "POST /orders/{order_id}/exchanges  requestExchange  signed-out  Exchange an item on one of your orders. Needs the user's Approval.",
+      "GET /orders/{order_id}/exchanges/{operation_id}  getExchange  signed-out  Read whether an exchange was performed",
       "POST /reviews  postReview  unsupported  Review a product",
       "GET /poppy/conversations/export  exportConversations  unsupported  Export every conversation",
       "GET /codes  checkCode  signed-out  Check a promotion code",
@@ -277,7 +279,7 @@ describe("searchApi", () => {
   it("describes one operation with its parameters and body", async () => {
     const { deps, scope } = await setup();
     const result = ok(await searchApi(deps, scope, { domain: "mock.test", operation: "addToCart" }));
-    expect(result.data).toEqual({ apis: 1, total: 10, matched: 1, shown: 1, detail: true });
+    expect(result.data).toEqual({ apis: 1, total: 12, matched: 1, shown: 1, detail: true });
     expect(result.companyText[0]!.text).toBe([
       "API 0: Shop API: search products, add them to the cart, read orders.",
       "Operation: addToCart",

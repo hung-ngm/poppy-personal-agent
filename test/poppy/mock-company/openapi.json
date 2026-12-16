@@ -92,6 +92,45 @@
         "responses": { "200": { "$ref": "#/components/responses/Ok" } }
       }
     },
+    "/orders/{order_id}/exchanges": {
+      "post": {
+        "operationId": "requestExchange",
+        "summary": "Exchange an item on one of your orders. Needs the user's Approval.",
+        "security": [{}, { "account": ["orders:write"] }],
+        "parameters": [
+          { "name": "order_id", "in": "path", "required": true, "schema": { "type": "string", "minLength": 1 } },
+          { "$ref": "#/components/parameters/IdempotencyKey" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["item_id", "replacement_sku"],
+                "additionalProperties": false,
+                "properties": {
+                  "item_id": { "type": "string", "minLength": 1, "description": "The item on the order, such as itm_ok." },
+                  "replacement_sku": { "type": "string", "minLength": 1 }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "201": { "$ref": "#/components/responses/Ok" } }
+      }
+    },
+    "/orders/{order_id}/exchanges/{operation_id}": {
+      "get": {
+        "operationId": "getExchange",
+        "summary": "Read whether an exchange was performed",
+        "parameters": [
+          { "name": "order_id", "in": "path", "required": true, "schema": { "type": "string", "minLength": 1 } },
+          { "name": "operation_id", "in": "path", "required": true, "schema": { "type": "string", "minLength": 1 } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/Ok" } }
+      }
+    },
     "/reviews": {
       "post": {
         "operationId": "postReview",

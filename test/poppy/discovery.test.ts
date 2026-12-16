@@ -112,7 +112,7 @@ describe("discoverCompany documents", () => {
         issuer: null,
         conversationEndpoint: "https://api.mock.test/poppy/conversations",
         sessionDestinations: ["https://api.mock.test/poppy/conversations"],
-        extensions: ["example.com/gift-wrap"],
+        extensions: ["example.com/gift-wrap", "operations"],
         protectedResourceMetadata: null,
         issuerMetadata: null,
       },
