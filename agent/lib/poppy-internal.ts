@@ -229,9 +229,11 @@ export async function waitForReply(io: WaitIo, input: { hasText: boolean; close:
   let reads = input.hasText ? 0 : 1;
   let step = input.hasText ? await io.send(readIndex, budget, deadline) : await io.read(null, readIndex, budget, deadline);
   let interrupted = false;
+  let operationNote: string | undefined;
 
   for (;;) {
     if (step.result.status === "ok") {
+      operationNote ??= step.result.data.operationNote;
       companyText.push(...step.result.companyText);
       budget = Math.max(0, budget - textLength(step.result.companyText));
     }
@@ -251,5 +253,6 @@ export async function waitForReply(io: WaitIo, input: { hasText: boolean; close:
 
   const stoppedBecause = step.next !== "read" ? result.data.stoppedBecause : interrupted ? "interrupted" : "time_limit";
   const closed = committed.result.status === "ok" ? committed.result.data.closed : result.data.closed;
-  return { ...result, data: { ...result.data, stoppedBecause, closed }, companyText };
+  const data = { ...result.data, stoppedBecause, closed, ...(operationNote === undefined ? {} : { operationNote }) };
+  return { ...result, data, companyText };
 }

@@ -22,6 +22,7 @@ import {
   closeConversation,
   commitRead,
   CONVERSATION_ERRORS,
+  CONVERSATION_OPERATION_NOTE,
   ConversationFailure,
   ConversationNeedsAccount,
   ConversationSignedOut,
@@ -139,6 +140,7 @@ function messageStep(deps: PoppyDeps, checked: Checked, step: ConversationStep, 
     signInRequested: step.signInRequested,
     directRequested: step.directRequested,
     missedEvents: step.missedEvents,
+    ...(step.operationAsked ? { operationNote: CONVERSATION_OPERATION_NOTE } : {}),
   };
   const emptyEarlyRead = step.heldMs < SHORT_HOLD_MS && step.newEvents === 0 && conversation.working;
   return {
@@ -322,6 +324,7 @@ export async function poppyCommit(deps: PoppyDeps, input: PoppyCommitRequest): P
       heldMs: 0,
       newEvents: 0,
       deferredText: false,
+      operationAsked: false,
     };
     const result = messageStep(deps, checked, step, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY);
     return { ...result, next: "stop", pauseMs: 0 };

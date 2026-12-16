@@ -115,6 +115,7 @@ export type PoppyMessageData = {
   signInRequested: boolean;
   directRequested: boolean;
   missedEvents: boolean;
+  operationNote?: string;
 };
 
 export type PoppyCallScope = { userId: string; eveSessionId: string; callId: string };
