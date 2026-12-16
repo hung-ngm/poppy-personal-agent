@@ -8,7 +8,7 @@ import { accessFor } from "./accounts";
 import { newApprovalReference } from "./approval-header";
 import type { ApprovalHeader, CompanyIdString } from "./approval-header";
 import type { LoginSessionUserId } from "./login-session-brand";
-import { operationSession, sendApprovedOperation } from "./operation-send";
+import { ATTEMPT_TIMEOUT_MS, LEASE_MARGIN_MS, operationSession, sendApprovedOperation } from "./operation-send";
 import { buildApprovalPageView } from "./operation-view";
 import { wake } from "./waits";
 import { displayName } from "./added-companies";
@@ -146,6 +146,7 @@ function eventColumns(id: OperationRowId, event: OperationEvent, now: Date) {
       columns.inputType = event.approval.inputType;
       columns.reference = event.approval.reference;
       columns.idempotencyKey = event.idempotencyKey;
+      columns.leaseUntil = new Date(now.getTime() + ATTEMPT_TIMEOUT_MS + LEASE_MARGIN_MS);
       break;
     case "outcome_lost":
       columns.unknownReason = event.reason;

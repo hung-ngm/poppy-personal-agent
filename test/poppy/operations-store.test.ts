@@ -7,6 +7,7 @@ import type { PoppyDeps } from "../../server/utils/poppy/deps";
 import { PoppySecretError } from "../../server/utils/poppy/errors";
 import { deriveSubkey } from "../../server/utils/poppy/kek";
 import type { OperationChallenge } from "../../server/utils/poppy/operation-challenge";
+import { ATTEMPT_TIMEOUT_MS, LEASE_MARGIN_MS } from "../../server/utils/poppy/operation-send";
 import { OperationConflictError } from "../../server/utils/poppy/operation-states";
 import {
   applyOperationEvent, DIGEST_SUBKEY_INFO, EXPIRY_MARGIN_MS, findHold, headOf, listOperations, openOutcomeBody,
@@ -270,6 +271,18 @@ describe("sweepOperations", () => {
     k.clock.advance(1);
     await sweepOperations(k.deps, "alice");
     expect(await readOperationForUser(k.deps, "alice", row.id)).toMatchObject({ state: "expired", lastEvent: "lapsed" });
+  });
+
+  it("recovers an approval interrupted before its first attempt as unknown once one attempt's lease passes", async () => {
+    const k = await kit();
+    const row = await k.record();
+    await approve(k, row);
+    k.clock.advance(ATTEMPT_TIMEOUT_MS + LEASE_MARGIN_MS - 1);
+    await sweepOperations(k.deps, "alice");
+    expect((await readOperationForUser(k.deps, "alice", row.id))!.state).toBe("approved");
+    k.clock.advance(1);
+    await sweepOperations(k.deps, "alice");
+    expect(await readOperationForUser(k.deps, "alice", row.id)).toMatchObject({ state: "unknown", unknownReason: "stale_lease" });
   });
 
   it("moves an approved row with a stale lease to unknown", async () => {
