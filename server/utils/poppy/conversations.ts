@@ -2,7 +2,7 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { poppyConversations } from "../../db/schema/poppy";
 import type { AddedCompanyRow, CompanyRow, ConversationRow, LastRequest } from "../../db/schema/poppy";
 import type { CompanyText, PoppyCallScope } from "../../../shared/types/poppy";
-import { budgetCompanyText, COMPANY_TEXT_LIMIT, messageText, toCompanyText } from "./company-text";
+import { COMPANY_TEXT_LIMIT, messageText, toCompanyText } from "./company-text";
 import type { CompanyMessage } from "./company-text";
 import type { PoppyDeps } from "./deps";
 import { challengeScope, parseChallenges } from "./challenges";
@@ -385,7 +385,7 @@ function budgetEntries(entries: readonly EventEntry[], textBudget: number): { ke
     const wholeBudget = textBudget >= COMPANY_TEXT_LIMIT;
     if (index > 0 || left === 0 || (disclosureLength >= left && !wholeBudget)) return deferFrom(index);
     const items = disclosureLength < left
-      ? [...entry.disclosures, ...budgetCompanyText(entry.texts, left - disclosureLength).filter((item) => item !== null)]
+      ? [...entry.disclosures, ...cutToFairShares(entry.texts, left - disclosureLength)]
       : cutToFairShares([...entry.disclosures, ...entry.texts], left);
     kept.set(entry, items);
     left -= textLength(items);

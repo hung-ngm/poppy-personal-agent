@@ -127,6 +127,21 @@ describe("links and disclosures against the Mock Company", () => {
     expect(texts(step).join("").length).toBeLessThanOrEqual(COMPANY_TEXT_LIMIT);
   });
 
+  it("keeps the links item, cut and marked, when the disclosures fit but the message and links do not", async () => {
+    const { ask, mock: company } = await setup();
+    const notice = "D".repeat(4_000);
+    const links = Array.from({ length: 12 }, (_, index) => ({ url: `https://mock.test/items/${index + 1}`, title: `${"T".repeat(190)} ${index + 1}` }));
+    company.agent.push({ text: "M".repeat(1_200), extensions: { disclosures: { items: [{ text: notice }] }, links: { items: links } } });
+    const step = await ask("Hello");
+
+    expect(step.deferredText).toBe(false);
+    expect(step.companyText[0]).toMatchObject({ text: `Disclosure from Mock Company\n${notice}`, truncated: false });
+    expect(texts(step)).toContain(`Company agent: ${"M".repeat(1_200)}`);
+    const linksItem = step.companyText.find((item) => item.text.startsWith(LINKS_HEADING));
+    expect(linksItem).toMatchObject({ truncated: true });
+    expect(texts(step).join("").length).toBeLessThanOrEqual(COMPANY_TEXT_LIMIT);
+  });
+
   it("writes the links into text for a Session that did not declare links", async () => {
     const { ask, mock: company } = await setup({ links: false });
     const step = await ask("What is the tracking link for order ord_1?");

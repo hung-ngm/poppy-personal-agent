@@ -349,10 +349,12 @@ describe("links and disclosures in a conversation read", () => {
   it("keeps disclosures whole when the cap cuts the message text", async () => {
     const { send } = await conversationWith({ text: "x".repeat(COMPANY_TEXT_LIMIT), extensions: { links: { items: [LINK] }, disclosures: { items: [NOTICE] } } });
     const step = await send(COMPANY_TEXT_LIMIT);
-    const [disclosure, message, ...rest] = step.companyText;
+    const [disclosure, message, links, ...rest] = step.companyText;
     expect(disclosure).toEqual({ source: "company", company: COMPANY, text: `Disclosure from Mock Company\n${PEANUTS}`, truncated: false });
     expect(message).toMatchObject({ truncated: true });
-    expect(disclosure!.text.length + message!.text.length).toBe(COMPANY_TEXT_LIMIT);
+    expect(links).toMatchObject({ truncated: false });
+    expect(links!.text.startsWith(LINKS_HEADING)).toBe(true);
+    expect(disclosure!.text.length + message!.text.length + links!.text.length).toBe(COMPANY_TEXT_LIMIT);
     expect(rest).toEqual([]);
     expect(step.deferredText).toBe(false);
   });
