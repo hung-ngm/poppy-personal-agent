@@ -30,6 +30,10 @@ export default defineNuxtConfig({
     "/api/integrations/**": { headers: privateNoStore },
     "/eve/v1/**": { headers: noStore },
     "/poppy/add/**": { ssr: true, headers: privateNoStore },
+    "/poppy/approve/**": {
+      ssr: true,
+      headers: { ...privateNoStore, "x-frame-options": "DENY", "content-security-policy": "frame-ancestors 'none'" },
+    },
     "/api/poppy/**": { headers: privateNoStore },
   },
   vite: {

@@ -1,15 +1,15 @@
-import { and, eq, ne } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { poppyAccounts, poppyAddedCompanies, poppyCompanies, poppyOperations } from "../../db/schema/poppy";
 import type { AccountRow, CompanyRow } from "../../db/schema/poppy";
 import type {
-  ApprovalBlock, ApprovalPageView, MoneyRow, OperationOutcome, OperationState, TermsChange, TermsRow,
+  ApprovalBlock, ApprovalPageView, MoneyRow, OperationListItem, OperationOutcome, OperationState, TermsChange, TermsRow,
 } from "../../../shared/types/poppy";
 import { displayName } from "./added-companies";
 import type { PoppyDeps } from "./deps";
 import type { JsonObject, JsonValue } from "./operation-challenge";
 import { parseApprovalDeclined } from "./operation-challenge";
 import { statusLookupFor } from "./operation-lookups";
-import { isLapsed, offersOperations, openOutcomeBody, openSummary, openTerms } from "./operations";
+import { isLapsed, listOperations, offersOperations, openOutcomeBody, openSummary, openTerms, sweepOperations } from "./operations";
 import type { OperationRow } from "./operations";
 import { declaredExtensionsFor, serializeExtensionsHeader } from "./versions";
 
@@ -213,4 +213,35 @@ export async function buildApprovalPageView(deps: PoppyDeps, row: OperationRow):
     blockedBecause,
     checkAvailable: isCheckAvailable(row, context.company.domain, now),
   };
+}
+
+export async function listOperationItems(deps: PoppyDeps, userId: string): Promise<OperationListItem[]> {
+  await sweepOperations(deps, userId);
+  const rows = await listOperations(deps, userId);
+  if (rows.length === 0) return [];
+  const addedIds = [...new Set(rows.map((row) => row.addedCompanyId))];
+  const accountIds = [...new Set(rows.flatMap((row) => (row.accountId === null ? [] : [row.accountId])))];
+  const companies = await deps.db
+    .select({ addedId: poppyAddedCompanies.id, company: poppyCompanies })
+    .from(poppyAddedCompanies)
+    .innerJoin(poppyCompanies, eq(poppyAddedCompanies.companyId, poppyCompanies.id))
+    .where(inArray(poppyAddedCompanies.id, addedIds));
+  const accounts = accountIds.length === 0 ? [] : await deps.db.select().from(poppyAccounts).where(inArray(poppyAccounts.id, accountIds));
+  const companyOf = new Map(companies.map(({ addedId, company }) => [addedId, company]));
+  const accountOf = new Map(accounts.map((account) => [account.id, account]));
+  const now = deps.now();
+  const items = rows.flatMap((row): OperationListItem[] => {
+    const company = companyOf.get(row.addedCompanyId);
+    if (!company) return [];
+    return [{
+      id: row.id,
+      company: companyLabel(company),
+      summaryFirstLine: firstLine(openSummary(row)),
+      state: row.state,
+      updatedAt: row.updatedAt.toISOString(),
+      account: accountLabel(row.accountId === null ? null : accountOf.get(row.accountId) ?? null),
+      checkAvailable: isCheckAvailable(row, company.domain, now),
+    }];
+  });
+  return [...items.filter((item) => item.state === "unknown"), ...items.filter((item) => item.state !== "unknown")];
 }

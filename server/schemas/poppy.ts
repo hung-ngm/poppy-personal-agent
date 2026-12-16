@@ -24,6 +24,7 @@ export const poppyWaitQuerySchema = z.object({ userId: z.string().trim().min(1) 
 export const poppyCallbackUrlBodySchema = poppyCallScopeSchema.extend({ callbackUrl: z.url().max(2048) });
 export const poppyRowParamsSchema = z.object({ id: z.string().regex(/^pac_[A-Za-z0-9_-]{22}$/) });
 export const poppyAccountParamsSchema = z.object({ id: accountId });
+export const poppyOperationParamsSchema = z.object({ id: z.string().regex(/^opr_[A-Za-z0-9_-]{22}$/) });
 export const poppySignInParamsSchema = z.object({ id: z.string().regex(/^psi_[A-Za-z0-9_-]{22}$/) });
 export const poppySignInStartBodySchema = z.object({ label: z.string().max(200).nullish() }).nullish();
 export const poppySignInBodySchema = poppyCallScopeSchema.extend({
