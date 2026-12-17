@@ -2,6 +2,12 @@ export type MockVersions = { protocol_version: string; supported_versions?: Reco
 
 export type OnceOrAlways = "once" | "always";
 
+export type MockProfile = {
+  organizationName?: string;
+  protocolDescriptions?: Record<string, string>;
+  apis?: { type: string; url: string; description: string }[];
+};
+
 export type MockKnobs = {
   redirectApexToWww: boolean;
   redirectToUpload: boolean;
@@ -36,6 +42,7 @@ export type MockKnobs = {
   authorizationEvent: boolean;
   userRequested: boolean;
   closedByCompany: boolean;
+  profile: MockProfile | null;
 };
 
 export const DEFAULT_KNOBS: MockKnobs = {
@@ -72,4 +79,5 @@ export const DEFAULT_KNOBS: MockKnobs = {
   authorizationEvent: false,
   userRequested: false,
   closedByCompany: false,
+  profile: null,
 };

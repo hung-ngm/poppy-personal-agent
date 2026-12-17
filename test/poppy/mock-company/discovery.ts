@@ -75,18 +75,21 @@ export function poppyDocument(knobs: MockKnobs, hosts: MockHosts, servedHost: st
   return {
     protocol_version,
     ...(supported_versions ? { supported_versions } : {}),
-    organization: { name: MOCK_COMPANY_NAME, domain: knobs.domainMismatch ? "elsewhere.test" : servedHost },
+    organization: { name: knobs.profile?.organizationName ?? MOCK_COMPANY_NAME, domain: knobs.domainMismatch ? "elsewhere.test" : servedHost },
     ...(knobs.issuer ? { auth: { issuer: hosts.issuer } } : {}),
     agent: {
       protocols: [
-        { type: "a2a", endpoint: `${hosts.scheme}//${hosts.api}/a2a`, description: "Another protocol" },
+        { type: "a2a", endpoint: `${hosts.scheme}//${hosts.api}/a2a`, description: knobs.profile?.protocolDescriptions?.a2a ?? "Another protocol" },
         {
           type: "poppy",
           endpoint: knobs.endpointOnInternalHost ? hosts.internalEndpoint : hosts.conversationEndpoint,
-          description: "Questions about our products",
+          description: knobs.profile?.protocolDescriptions?.poppy ?? "Questions about our products",
         },
       ],
     },
+    ...(knobs.profile?.apis
+      ? { apis: knobs.profile.apis.map((api) => ({ ...api, url: `${hosts.scheme}//${hosts.api}${api.url}` })) }
+      : {}),
     extensions: { "example.com/gift-wrap": [{ version: "1", endpoint: `${hosts.scheme}//${hosts.api}/gift-wrap` }] },
     unknown_field: { ignored: true },
   };

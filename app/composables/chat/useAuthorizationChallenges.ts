@@ -1,5 +1,6 @@
 import type { SessionStreamEvent } from "eve/client";
 import type { InteractionOutcome } from "eve/events";
+import { isPoppyChallenge } from "~/utils/poppy";
 
 export type AuthorizationChallengeState = {
   name: string;
@@ -120,7 +121,7 @@ type ConnectorRef = { connectionName: string; connectorUid: string };
 /** The sign-in a connector is being asked for, if one is still pending. */
 export function getPendingChallenge(connector: ConnectorRef) {
   return [...challengesByName.value.values()].find(
-    challenge => !challenge.outcome && signInMatchesConnector(challenge.name, connector),
+    challenge => !challenge.outcome && !isPoppyChallenge(challenge) && signInMatchesConnector(challenge.name, connector),
   );
 }
 
@@ -166,7 +167,7 @@ export function useAuthorizationChallenges() {
       return;
     }
 
-    const pending = pendingChallenges.value.filter((challenge) => challenge.webhookUrl);
+    const pending = pendingChallenges.value.filter((challenge) => challenge.webhookUrl && !isPoppyChallenge(challenge));
     if (!pending.length) {
       return;
     }

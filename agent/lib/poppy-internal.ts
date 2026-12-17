@@ -2,17 +2,23 @@ import type { ToolContext } from "eve/tools";
 import { CONNECT_USER_ISSUER } from "../../shared/connect.js";
 import type {
   CompanyText,
+  PoppyAct,
   PoppyCallScope,
   PoppyCommitRequest,
+  PoppyCompaniesData,
   PoppyMessageData,
   PoppyMessageRequest,
   PoppyMessageStep,
+  PoppyProposeResponse,
   PoppyReadRequest,
   PoppyToolResult,
+  PoppyWaitState,
+  PoppyWakePrompt,
 } from "../../shared/types/poppy.js";
 import { appOrigin, internalHeaders } from "./internal-api.js";
 
 export const INTERNAL_TIMEOUT_MS = 45_000;
+export const COMPANIES_TIMEOUT_MS = 20_000;
 export const WAIT_LIMIT_MS = 10 * 60 * 1000;
 export const MAX_READS = 40;
 export const RESULT_TEXT_LIMIT = 8_000;
@@ -21,7 +27,9 @@ const POPPY_NOT_CONFIGURED = "poppy_not_configured";
 
 export function poppyCallScope(ctx: Pick<ToolContext, "session" | "callId">): PoppyCallScope | undefined {
   const auth = ctx.session.auth.current;
-  if (auth?.principalType !== "user" || auth.authenticator !== CONNECT_USER_ISSUER) return undefined;
+  if (auth?.principalType !== "user" || auth.authenticator !== CONNECT_USER_ISSUER || auth.principalId.startsWith("eve:")) {
+    return undefined;
+  }
   return { userId: auth.principalId, eveSessionId: ctx.session.id, callId: ctx.callId };
 }
 
@@ -55,6 +63,70 @@ async function postInternal(route: "message" | "read" | "commit", body: PoppyMes
     return errorStep("internal_request_rejected", "The Poppy request was not accepted.");
   }
   throw new Error(`The Poppy internal API answered ${response.status}`);
+}
+
+type PoppyError = Extract<PoppyToolResult<never>, { status: "error" }>;
+
+export function notLinkedResult(): PoppyError {
+  return { status: "error", code: "not_linked", message: "Link your account in Settings to use Poppy." };
+}
+
+async function companiesRoute(path: string, init: RequestInit = {}): Promise<Response> {
+  return fetch(`${appOrigin()}/api/internal/poppy/${path}`, {
+    ...init,
+    headers: internalHeaders(),
+    signal: AbortSignal.timeout(COMPANIES_TIMEOUT_MS),
+  });
+}
+
+async function resultOf<T>(request: () => Promise<Response>): Promise<T | PoppyError> {
+  let response: Response;
+  try {
+    response = await request();
+  }
+  catch {
+    return { status: "error", code: "internal_unavailable", message: "The Poppy service could not be reached." };
+  }
+  if (response.ok) return await response.json() as T;
+  if (response.status === 503 && await errorCodeOf(response) === POPPY_NOT_CONFIGURED) {
+    return { status: "error", code: POPPY_NOT_CONFIGURED, message: "Poppy is not configured on this deployment." };
+  }
+  return { status: "error", code: "internal_unavailable", message: `The Poppy service answered ${response.status}.` };
+}
+
+const isError = (value: object): value is PoppyError => "status" in value && value.status === "error";
+
+export async function fetchPoppyCompanies(scope: PoppyCallScope): Promise<PoppyToolResult<PoppyCompaniesData>> {
+  const query = new URLSearchParams(scope).toString();
+  return resultOf<PoppyToolResult<PoppyCompaniesData>>(() => companiesRoute(`companies?${query}`));
+}
+
+export async function proposePoppyCompany(scope: PoppyCallScope, domain: string): Promise<PoppyProposeResponse> {
+  const response = await resultOf<PoppyProposeResponse>(() => companiesRoute("companies/propose", {
+    method: "POST",
+    body: JSON.stringify({ ...scope, domain }),
+  }));
+  return isError(response) ? { kind: "result", result: response } : response;
+}
+
+export async function readPoppyWait(userId: string, act: PoppyAct, id: string): Promise<PoppyWaitState | undefined> {
+  const query = new URLSearchParams({ userId }).toString();
+  const response = await companiesRoute(`waits/${act}/${encodeURIComponent(id)}?${query}`);
+  if (response.status === 404) return undefined;
+  if (!response.ok) throw new Error(`The Poppy wait route answered ${response.status}`);
+  return await response.json() as PoppyWaitState;
+}
+
+export async function putPoppyCallbackUrl(
+  input: PoppyCallScope & { act: PoppyAct; id: string; callbackUrl: string },
+): Promise<PoppyWakePrompt> {
+  const { act, id, ...body } = input;
+  const response = await companiesRoute(`waits/${act}/${encodeURIComponent(id)}/callback-url`, {
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) throw new Error(`The Poppy callback route answered ${response.status}`);
+  return await response.json() as PoppyWakePrompt;
 }
 
 export function postPoppyMessage(body: PoppyMessageRequest): Promise<PoppyMessageStep> {

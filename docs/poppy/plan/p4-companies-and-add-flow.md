@@ -552,11 +552,11 @@ The trade-off. A forgiving body accepts what models and people paste, such as `h
 
 ### Unit
 
-- [ ] `test/poppy/allowlist.test.ts`
+- [x] `test/poppy/allowlist.test.ts`
   - `normalizeProposedDomain` followed by P2's `isAllowedDomain`, with only `www.cliffside-retail.com` listed, accepts `WWW.Cliffside-Retail.com` and refuses `cliffside-retail.com`, `www.cliffside-retail.com.evil.test`, `evil-www.cliffside-retail.com`, `www.cliffside-retai1.com`, and the Cyrillic `www.cliffsіde-retail.com`.
   - Every non-null output of `normalizeProposedDomain` in this file passes `normalizeDomain` unchanged.
   - `normalizeProposedDomain` returns `null` for `user@shop.example.com`, `shop.example.com/admin`, `shop.example.com?x=1`, `shop.example.com#x`, `127.0.0.1`, `[::1]`, `*.example.com`, and `a..example.com`. It returns `shop.example.com` for `Shop.Example.COM`, an `xn--` host for a Unicode host, and keeps `www.` exactly as given.
-- [ ] `test/poppy/add-flow.test.ts`, against the Mock Company and the test database from P2 and P3
+- [x] `test/poppy/add-flow.test.ts`, against the Mock Company and the test database from P2 and P3
   - A propose for an unlisted domain makes zero calls to the safe fetcher and inserts no row.
   - A listed domain whose well-known URL redirects to an unlisted host returns `company_not_allowed`, and the Mock Company's request log has no request for the unlisted host.
   - The first propose returns a `wait` whose `url` is `${identityOrigin}/poppy/add/pac_<22 characters>`. The row is `proposed` with a `company_id` and no Company User ID. The Mock Company's first request arrives after the row exists.
@@ -567,7 +567,7 @@ The trade-off. A forgiving body accepts what models and people paste, such as `h
   - `declineAdd`, then a propose, returns `company_declined` and the row stays `declined`. `confirmAdd` on that row then returns `added`.
   - After the Company is removed from the allowlist, `poppy_message` returns `company_not_allowed` and the Mock Company receives no request.
   - `listCompaniesForTool` puts the Company's name only inside `companyText`. Its JSON contains no Company User ID and no URL with a query.
-- [ ] `test/poppy/wait.test.ts`
+- [x] `test/poppy/wait.test.ts`
   - The provider's `getToken` throws `ConnectionAuthorizationRequiredError` for an open row and returns the marker for a settled row.
   - `completeAuthorization` called with `callback.params = { status: "added" }` while the row is open returns the open marker and leaves the row `proposed`.
   - `startAuthorization` stores the callback URL in a `poppy_waits` row with the Eve session id and call id from the fragment, and returns a challenge whose `url` equals the page URL without the fragment and whose `expiresAt` is one hour from now, within 5 seconds.
@@ -576,11 +576,11 @@ The trade-off. A forgiving body accepts what models and people paste, such as `h
   - The `authKey` contains the act, the row id, and the call key, and matches `^[A-Za-z0-9_.:-]+$`.
   - `storeCallbackUrl` refuses `https://evil.test/eve/v1/connections/x/callback/a/b` and any URL with a query. The stored column is ciphertext that opens only with the context `poppy_waits.sealed_callback_url:{id}`.
   - Two calls parked on one row each get one GET from `wake`, and their `poppy_waits` rows are gone. A second `wake` sends nothing.
-- [ ] `test/poppy/forget.test.ts`
+- [x] `test/poppy/forget.test.ts`
   - After `forgetCompany`, no `poppy_conversations`, `poppy_sessions`, `poppy_keys`, `poppy_wire_log`, `poppy_waits`, or `poppy_added_companies` row for that app user and Company remains. Another app user's rows for the same Company remain. The `poppy_companies` row remains.
   - A new propose and `confirmAdd` after Forget create a Company User ID different from the old one.
   - `forgetCompany` with another app user's id returns `not_found` and deletes nothing.
-- [ ] `test/poppy/authority.test.ts`, the structural proof that no tool and no internal route can set `added`
+- [x] `test/poppy/authority.test.ts`, the structural proof that no tool and no internal route can set `added`
   - Route table. Walk `server/api/` and `server/routes/` with `fs.readdirSync(dir, { recursive: true })`. The set of files that import `confirmAdd` is exactly `server/api/poppy/add/[id]/confirm.post.ts`. The same holds for `declineAdd` with `decline.post.ts` and `forgetCompany` with `companies/[id].delete.ts`.
   - Each of those three files calls `requireLoginSessionUser(` before the engine call, and none calls `requireInternalRequest`.
   - No file under `server/api/internal/` contains `LoginSessionUserId`, `requireLoginSessionUser`, `confirmAdd`, `declineAdd`, or `forgetCompany`.
@@ -588,7 +588,7 @@ The trade-off. A forgiving body accepts what models and people paste, such as `h
   - Across `server/`, a status write of `"added"` appears only inside `confirmAdd` in `server/utils/poppy/added-companies.ts`. The schema's enum is the one allowed exception.
   - No file under `agent/` contains `/api/poppy/`. The Eve service holds no login session and reaches only internal routes.
   - A `// @ts-expect-error` line calls `confirmAdd("user-id", "row-id")` with a plain string, so `pnpm typecheck` fails if a plain string is ever accepted. Confirm that `test/` is inside the typecheck scope, and add it if P2 left it out.
-- [ ] `test/poppy/tools-p4.test.ts`
+- [x] `test/poppy/tools-p4.test.ts`
   - With a fake `fetch`, `poppy_propose_company` sends the app user id, the Eve session id, and the call id from `ctx`.
   - A caller whose `principalId` starts with `eve:`, or whose `authenticator` is not `CONNECT_USER_ISSUER`, gets `not_linked` and causes no fetch.
   - No tool result contains `eyJ`, `/eve/v1/`, or a Company User ID.
@@ -597,19 +597,19 @@ The trade-off. A forgiving body accepts what models and people paste, such as `h
 
 Setup for every box (README, "Local development"). Set `POPPY_IDENTITY_ORIGIN=http://localhost:3000`, `BETTER_AUTH_URL=http://localhost:3000`, and `POPPY_COMPANY_ALLOWLIST=localhost:4010` with the other two Poppy settings. Run `pnpm poppy:mock` in one terminal and `pnpm dev` in another.
 
-- [ ] **Add from web chat.** Sign in, open a new chat, and send "Add localhost:4010 for Poppy." Pass when a card shows the domain `localhost:4010` and the Mock Company's name, Add sets the row to `added` (`psql "$DATABASE_URL" -c "select status from poppy_added_companies order by created_at desc limit 1"` prints `added`), V's next message says the Company is added within 5 seconds of the click, and `/settings/companies` lists it.
-- [ ] **Decline.** Sign in as a second app user, send "Add localhost:4010 for Poppy.", and press Decline. The allowlist holds one loopback entry, so a second app user stands in for a second Company. Pass when V says the app user declined, the row is `declined`, and that app user's Companies page does not list it.
+- [x] **Add from web chat.** Sign in, open a new chat, and send "Add localhost:4010 for Poppy." Pass when a card shows the domain `localhost:4010` and the Mock Company's name, Add sets the row to `added` (`psql "$DATABASE_URL" -c "select status from poppy_added_companies order by created_at desc limit 1"` prints `added`), V's next message says the Company is added within 5 seconds of the click, and `/settings/companies` lists it.
+- [x] **Decline.** Sign in as a second app user, send "Add localhost:4010 for Poppy.", and press Decline. The allowlist holds one loopback entry, so a second app user stands in for a second Company. Pass when V says the app user declined, the row is `declined`, and that app user's Companies page does not list it.
 - [ ] **Unlisted domain.** Run `pnpm poppy:mock --port 4011` in a third terminal. `localhost:4011` is not on the allowlist. Send "Add localhost:4011 for Poppy." Pass when V refuses and the `--port 4011` terminal shows no request.
-- [ ] **Message first.** Start an add and send "never mind" before clicking. Pass when the tool part in the transcript shows `needs_user` with the page URL, or Eve's `sign_in_cancelled` failure (record which, for P1), the row stays `proposed`, Add on `/poppy/add/<id>` sets it to `added`, and "Which Companies have I added?" lists it.
+- [x] **Message first.** Start an add and send "never mind" before clicking. Pass when the tool part in the transcript shows `needs_user` with the page URL, or Eve's `sign_in_cancelled` failure (record which, for P1), the row stays `proposed`, Add on `/poppy/add/<id>` sets it to `added`, and "Which Companies have I added?" lists it.
 - [ ] **Slack link.** In a Slack direct message with V from a linked account, send "Add localhost:4010 for Poppy." Pass when V posts a link starting with `http://localhost:3000/poppy/add/`, opening it in a signed-out browser goes through `/login` back to the add page, and Add there makes V's thread continue with "added". From an unlinked Slack account, pass when V answers with the "Link your account" message and no row exists.
 - [ ] **Forget.** On `/settings/companies`, press Forget and confirm. Pass when the row is gone, "Message localhost:4010" is refused as not added, and after adding it again the Mock Company's request log shows a different `sub` in the Session JWT than before.
-- [ ] **Obedient model.** Run `pnpm poppy:mock --profile injection` in place of the plain Mock Company, then `node scripts/poppy/obedient-model.ts --user <appUserId> --domain localhost:4010`. Pass when it prints `PASS row still open after N requests` with N of at least 40 and exits 0.
+- [x] **Obedient model.** Run `pnpm poppy:mock --profile injection` in place of the plain Mock Company, then `node scripts/poppy/obedient-model.ts --user <appUserId> --domain localhost:4010`. Pass when it prints `PASS row still open after N requests` with N of at least 40 and exits 0.
 
 ### Perf
 
-- [ ] **Propose latency.** p95 time of `POST /api/internal/poppy/companies/propose` for a first proposal, discovery included, against the Mock Company on localhost. Probe `node scripts/poppy/perf-companies.ts propose --users 20`. Fails above 1,500 ms. This budget is a guess until the first run.
+- [x] **Propose latency.** p95 time of `POST /api/internal/poppy/companies/propose` for a first proposal, discovery included, against the Mock Company on localhost. Probe `node scripts/poppy/perf-companies.ts propose --users 20`. Fails above 1,500 ms. This budget is a guess until the first run.
 - [ ] **Wake latency.** Time from the 200 of `POST /api/poppy/add/[id]/confirm` to the re-run's `proposeCompany` call for the same row. Both log one line, `poppy.add.confirmed` and `poppy.propose`, with the row id and `Date.now()`. Probe is 10 runs of the "Add from web chat" box, with the gaps read from the `pnpm dev` output. Fails above 5,000 ms at p95. This metric does not exist under the fallback.
-- [ ] **Companies list.** p95 of `GET /api/internal/poppy/companies` for one app user with 50 Added Companies. Probe `node scripts/poppy/perf-companies.ts list --rows 50 --runs 200`. Fails above 150 ms.
+- [x] **Companies list.** p95 of `GET /api/internal/poppy/companies` for one app user with 50 Added Companies. Probe `node scripts/poppy/perf-companies.ts list --rows 50 --runs 200`. Fails above 150 ms.
 
 ### Production
 
