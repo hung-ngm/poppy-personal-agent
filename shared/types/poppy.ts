@@ -24,8 +24,58 @@ export type PoppyProposeResponse =
 
 export type PoppyOffers = { agent: boolean; apis: Array<"openapi" | "mcp">; web: boolean };
 
+export type PoppyAccountSummary = {
+  id: string;
+  label: string | null;
+  status: "signed_in" | "signed_out";
+  signedOutBy: "user" | "company" | null;
+  scopes: string[];
+};
+
+export type PoppySignInErrorCode =
+  | "sign_in_unsupported"
+  | "sign_in_refused"
+  | "sign_in_declined"
+  | "sign_in_failed"
+  | "sign_in_expired"
+  | "signed_out"
+  | "account_choice_needed"
+  | "scope_not_granted"
+  | "scope_unknown"
+  | "company_unavailable";
+
+export type PoppySignInStatus = "pending" | "exchanging" | "completed" | "denied" | "expired";
+
+export type PoppySignInPage = {
+  id: string;
+  domain: string;
+  companyName: string | null;
+  scopes: string[];
+  status: PoppySignInStatus;
+  errorCode: string | null;
+  existingAccount: boolean;
+  accountLabel: string | null;
+  expiresAt: string;
+};
+
+export type PoppySignInStartAnswer =
+  | { authorizationUrl: string }
+  | { status: "completed" | "denied" | "expired" | "exchanging" };
+
+export type PoppySignInState = {
+  status: "pending" | "completed" | "denied" | "expired";
+  errorCode: string | null;
+  account: PoppyAccountSummary | null;
+  flow: { request: "par" | "plain"; proof: "DPoP" | "Bearer" } | null;
+  tokenType: "DPoP" | "Bearer" | null;
+};
+
+export type PoppyPark = { status: "park"; act: "sign_in"; signInId: string; url: string };
+
+export type PoppyInternalAnswer<T> = PoppyToolResult<T> | PoppyPark;
+
 export type PoppyCompaniesData = {
-  added: Array<{ domain: string; addedAt: string; offers: PoppyOffers | null }>;
+  added: Array<{ domain: string; addedAt: string; offers: PoppyOffers | null; accounts: PoppyAccountSummary[] }>;
   waiting: Array<{ act: PoppyAct; domain: string; url: string }>;
   allowed: string[];
 };
@@ -39,6 +89,8 @@ export type PoppyAddView = {
   nonAscii: boolean;
 };
 
+export type PoppyAccountRow = PoppyAccountSummary & { name: string; signOutUnconfirmed: boolean };
+
 export type PoppyCompanyRow = {
   id: string;
   domain: string;
@@ -46,6 +98,7 @@ export type PoppyCompanyRow = {
   status: "added" | "proposed";
   addedAt: string | null;
   url: string;
+  accounts: PoppyAccountRow[];
 };
 
 export type PoppyStopReason = "reply" | "handoff" | "sign_in" | "closed" | "time_limit" | "text_limit" | "interrupted";
@@ -73,6 +126,7 @@ export type PoppyMessageRequest = PoppyCallScope & {
   readIndex: number;
   deadline: EpochMilliseconds;
   textBudget: number;
+  account?: string;
 };
 
 export type PoppyReadRequest = PoppyCallScope & {
@@ -82,6 +136,7 @@ export type PoppyReadRequest = PoppyCallScope & {
   readIndex: number;
   deadline: EpochMilliseconds;
   textBudget: number;
+  account?: string;
 };
 
 export type PoppyCommitRequest = PoppyCallScope & {
@@ -89,12 +144,14 @@ export type PoppyCommitRequest = PoppyCallScope & {
   conversation: string;
   commitIndex: number | null;
   close: boolean;
+  account?: string;
 };
 
 export type PoppyMessageStep = {
   result: PoppyToolResult<PoppyMessageData>;
   next: "read" | "stop";
   pauseMs: number;
+  park?: PoppyPark;
 };
 
 export type PoppyDiscoverResult =
@@ -109,6 +166,7 @@ export type PoppyApiCallInput = {
   api?: number;
   params?: Record<string, string | number | boolean>;
   body?: Record<string, unknown> | unknown[];
+  account?: string;
 };
 
 export type PoppyApiSearchData = { apis: number; total: number; matched: number; shown: number; detail: boolean };

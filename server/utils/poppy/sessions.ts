@@ -6,7 +6,7 @@ import { newLocalId, randomToken } from "./ids";
 import { declaredExtensionsFor, serializeExtensionsHeader } from "./versions";
 import type { ImplementedVersion } from "./versions";
 
-export type SessionScope = { userId: string; addedCompanyId: string; eveSessionId: string };
+export type SessionScope = { userId: string; addedCompanyId: string; eveSessionId: string; accountId: string | null };
 
 export type SessionEndReason = NonNullable<SessionRow["endReason"]>;
 
@@ -18,6 +18,7 @@ async function liveSession(deps: PoppyDeps, scope: SessionScope): Promise<Sessio
       eq(poppySessions.userId, scope.userId),
       eq(poppySessions.addedCompanyId, scope.addedCompanyId),
       eq(poppySessions.eveSessionId, scope.eveSessionId),
+      scope.accountId === null ? isNull(poppySessions.accountId) : eq(poppySessions.accountId, scope.accountId),
       isNull(poppySessions.endedAt),
     ))
     .limit(1);

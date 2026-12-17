@@ -269,7 +269,7 @@ The names are in the README section "Shared engine exports". These are the ones 
 
 5. Run `pnpm db:generate`, read the migration, then run `pnpm db:migrate` against a development database.
 
-- [ ] **Check.** The migration creates `poppy_sign_ins` and `poppy_accounts` and changes nothing else outside `poppy_keys` and `poppy_sessions`. In `test/poppy/sign-in.test.ts`, removing a `user` row removes that app user's sign-in attempts, accounts, and DPoP keys.
+- [x] **Check.** The migration creates `poppy_sign_ins` and `poppy_accounts` and changes nothing else outside `poppy_keys` and `poppy_sessions`. In `test/poppy/sign-in.test.ts`, removing a `user` row removes that app user's sign-in attempts, accounts, and DPoP keys.
 
 ### Step 2. Mock Company authorization server
 
@@ -331,11 +331,11 @@ The names are in the README section "Shared engine exports". These are the ones 
 	| `missing_prompt_consent` | A proxy in the harness strips `prompt=consent` from the request. The Mock redirects with `error=invalid_request`. | Settle `denied` with `invalid_request`. Without the break, every request carries `prompt=consent`. | `sign-in.test.ts` |
 	| `redirect_uri_mismatch` | The Mock registers a different `redirect_uri` for the client. It shows an error page and never redirects. | The sign-in attempt stays pending and then expires. Without the break, PAR, the URL, and the token request all carry the exact registered URI. | `sign-in.test.ts` |
 
-- [ ] **Check.** `pnpm test test/poppy/mock-company` passes the Mock's own tests. Each break, turned on against a hand-built request, produces its violation or its error.
+- [x] **Check.** `pnpm test test/poppy/mock-company` passes the Mock's own tests. Each break, turned on against a hand-built request, produces its violation or its error.
 
 ### Step 3. Sign-in metadata
 
-8. In `server/utils/poppy/sign-in.ts`, export `readSignInMetadata(company: CompanyRow): SignInMetadata | { refused: PoppySignInErrorCode }`. It reads P3's checked discovery result, `company.metadata.issuerMetadata`, `company.metadata.protectedResourceMetadata`, and `company.document`. It never repeats issuer discovery and never falls back to the domain (spec 1.0:215-217).
+8. In `server/utils/poppy/sign-in.ts`, export `readSignInMetadata(company: CompanyRow): SignInMetadata | { refused: PoppySignInErrorCode }`. It reads P3's checked discovery result, `company.metadata.issuerMetadata`, `company.metadata.protectedResourceMetadata`, and `company.document`. It never repeats issuer discovery and never falls back to the domain (spec 1.0:215-217). Its callers get the row from `freshAddedCompany` in `server/utils/poppy/added-companies.ts`, which `poppy_message`, `poppy_api_call`, and `poppy_sign_in` share. It discovers the Company again when the stored row has expired, as P3's message route did, so sign-in metadata that a Company adds later is seen.
 
 	```ts
 	export type SignInMetadata = {
@@ -367,7 +367,7 @@ The names are in the README section "Shared engine exports". These are the ones 
 
 	Every other field is ignored (spec 1.0:327). Tokens go only to `token_endpoint`, `revocation_endpoint`, and the PAR endpoint from this metadata, and access tokens only to API hosts P5 already allows. Every endpoint is HTTPS, except on the loopback entry in local development (README, "Local development").
 
-- [ ] **Check.** `test/poppy/sign-in.test.ts` covers each refusal row with a Mock metadata variant, and a full Mock metadata yields every field.
+- [x] **Check.** `test/poppy/sign-in.test.ts` covers each refusal row with a Mock metadata variant, and a full Mock metadata yields every field.
 
 ### Step 4. OAuth client and client assertion
 
@@ -420,7 +420,7 @@ The names are in the README section "Shared engine exports". These are the ones 
 
 11. P3's Wire log stores no header, no body, and no query, only the step, method, origin, path template, status, outcome, and duration (P3 build step 6). No OAuth field can reach it, so P6 adds no redaction. The test below proves it.
 
-- [ ] **Check.** `test/poppy/oauth.test.ts` passes. Assertion claims are exact, `aud` is never the token endpoint, and 1,000 assertions have 1,000 distinct `jti` values. The `replayed_assertion_jti` break leaves `mock.violations` empty. No exchange is resent after a timeout. The Wire log rows hold no Mock token prefix.
+- [x] **Check.** `test/poppy/oauth.test.ts` passes. Assertion claims are exact, `aud` is never the token endpoint, and 1,000 assertions have 1,000 distinct `jti` values. The `replayed_assertion_jti` break leaves `mock.violations` empty. No exchange is resent after a timeout. The Wire log rows hold no Mock token prefix.
 
 ### Step 5. DPoP keys and proofs
 
@@ -444,7 +444,7 @@ The names are in the README section "Shared engine exports". These are the ones 
 	- Nonces live in a per-instance map keyed by origin, capped at 500 entries. A nonce is not a secret, and a cold instance learns it again with one `use_dpop_nonce` answer. So it needs no table.
 	- No proof goes to the revocation endpoint.
 
-- [ ] **Check.** `test/poppy/dpop.test.ts` passes. Proof claims and `htu` are exact. A `DPoP-Nonce` from one answer appears in the next proof to that origin. Two Added Companies never share a key. No proof is sent when the issuer does not list `ES256`.
+- [x] **Check.** `test/poppy/dpop.test.ts` passes. Proof claims and `htu` are exact. A `DPoP-Nonce` from one answer appears in the next proof to that origin. Two Added Companies never share a key. No proof is sent when the issuer does not list `ES256`.
 
 ### Step 6. Sign-in attempts, the sign-in page, and `poppy_sign_in`
 
@@ -508,19 +508,19 @@ The names are in the README section "Shared engine exports". These are the ones 
 	- Expired. It shows "This sign-in link has expired. Ask in your chat again."
 
 17. Create the internal routes. Both start with `requireInternalRequest(event)` and answer `503` with code `poppy_not_configured` when `poppyDeps()` is null (README, "Shared engine exports").
-	- `server/api/internal/poppy/sign-ins.post.ts` takes `poppyCallScopeSchema.extend({ company, scopes, account })`, so the body is `{ userId, eveSessionId, callId, company, scopes, account? }`. `account` is an account id or `new`. It answers `PoppyInternalAnswer<PoppyAccountSummary>`. When a signed-in account already covers the scopes, the answer is `ok` at once. Otherwise it is `park`, or an `error` from `openSignIn`.
+	- `server/api/internal/poppy/sign-ins.post.ts` takes `poppyCallScopeSchema.extend({ company, scopes, account, userAskedAgain })`, so the body is `{ userId, eveSessionId, callId, company, scopes, account?, userAskedAgain? }`. `account` is an account id or `new`. It answers `PoppyInternalAnswer<PoppyAccountSummary>`. When a signed-in account already covers the scopes, the answer is `ok` at once. When `account` names an account the User signed out, or `account` is `new` or absent while one account was signed out by the User and, for an absent `account`, no account is signed in, the answer is `error` `signed_out` and no sign-in attempt opens, unless `userAskedAgain` is true (rule 26). Otherwise it is `park`, or an `error` from `openSignIn`.
 	- `server/api/internal/poppy/sign-ins/[id].get.ts` takes `userId` and answers `{ status, errorCode, account }`, where `account` is a `PoppyAccountSummary` once completed.
 
-18. Create `agent/tools/poppy_sign_in.ts` and its helpers in `agent/lib/poppy-internal.ts`. Input is `{ company: string; scopes: string[]; account?: string }`. It reads its caller with `poppyCallScope(ctx)` and returns `error not_linked` when that is `undefined`. On `park`, it calls `awaitUser(ctx, { act: "sign_in", id: signInId, url })`. After `"settled"` it reads the sign-in attempt and returns one of these.
+18. Create `agent/tools/poppy_sign_in.ts` and its helpers in `agent/lib/poppy-internal.ts`. Input is `{ company: string; scopes: string[]; account?: string; userAskedAgain?: boolean }`. It reads its caller with `poppyCallScope(ctx)` and returns `error not_linked` when that is `undefined`. On `park`, it calls `awaitUser(ctx, { act: "sign_in", id: signInId, url })`. After `"settled"` it reads the sign-in attempt and returns one of these.
 	- `completed` returns `{ status: "ok", company, data: PoppyAccountSummary, companyText: [] }`, with `company` set to the requested domain.
 	- `denied` with `access_denied`, `cancelled`, or `no_scope_granted` returns `error` `sign_in_declined`.
 	- Any other `denied` returns `error` `sign_in_failed`, or `sign_in_refused` for the two refusal codes.
 	- `expired` returns `error` `sign_in_expired`.
 	- Still pending, because the wait ended or the app user sent a message, returns `needs_user` with `act: "sign_in"` and the page URL. `awaitUser` returns the same when the wait fails.
 
-	The description says the tool asks the User to sign in on the Company's own page, and that the model must never ask the User for a password, a code, or a token. It also says to call the tool for an account that was signed out only after the User asked.
+	The description says the tool asks the User to sign in on the Company's own page, and that the model must never ask the User for a password, a code, or a token. It also says that after the User signed out, the tool answers `signed_out`, and that the model sets `userAskedAgain` only when the User asked in the chat to sign in again. Rule 26 is enforced by the route rather than left to the model, because a model that only reads a description opened a new sign-in card after Sign out in the live box.
 
-- [ ] **Check.** `test/poppy/sign-in.test.ts` passes. `openSignIn` reuses and expires as described. A start with PAR yields a URL with only `client_id` and `request_uri`, and the Mock saw `prompt=consent`, S256, the exact `redirect_uri`, and a proof. A start without PAR yields every parameter. A second start replaces `state_hash`. The page routes answer 404 to another app user and to a missing login session. The `missing_prompt_consent` and `redirect_uri_mismatch` breaks behave as the table in step 2 says.
+- [x] **Check.** `test/poppy/sign-in.test.ts` passes. `openSignIn` reuses and expires as described. A start with PAR yields a URL with only `client_id` and `request_uri`, and the Mock saw `prompt=consent`, S256, the exact `redirect_uri`, and a proof. A start without PAR yields every parameter. A second start replaces `state_hash`. The page routes answer 404 to another app user and to a missing login session. The `missing_prompt_consent` and `redirect_uri_mismatch` breaks behave as the table in step 2 says.
 
 ### Step 7. The callback
 
@@ -576,7 +576,7 @@ The names are in the README section "Shared engine exports". These are the ones 
 
 	The last two rows are lazy. Every read of a sign-in attempt applies them with a compare-and-swap. A crash between sending the code and the commit therefore ends as `exchange_interrupted` on the next read. The code cannot be sent again, and tokens the Company issued in that window are lost (04-pda.md:199, 218).
 
-- [ ] **Check.** `test/poppy/callback.test.ts` passes. There is one test per row of the table and per stopping check. Wrong `iss`, another login session, and no login session each send zero token requests. The `wrong_iss` and `replayed_code` breaks behave as step 2 says. `access_denied` wakes the parked call exactly once.
+- [x] **Check.** `test/poppy/callback.test.ts` passes. There is one test per row of the table and per stopping check. Wrong `iss`, another login session, and no login session each send zero token requests. The `wrong_iss` and `replayed_code` breaks behave as step 2 says. `access_denied` wakes the parked call exactly once.
 
 ### Step 8. Tokens on requests and refresh
 
@@ -612,14 +612,14 @@ The names are in the README section "Shared engine exports". These are the ones 
 	The lock is held for the length of one token request, at most 15 seconds plus one permitted resend. This is a deliberate choice over a compare-and-swap lease. A lease that lapses while a slow request is in flight lets a second instance send the old refresh token, which is the exact loss this step prevents. A row lock lapses only when its transaction ends.
 
 24. Edit P3's `companyRequest`. Add the input `auth?: AccountAuth`, where `AccountAuth` is `{ kind: "account"; accountId: string }` and a missing `auth` means signed out. Add two members to `CompanyAnswer`, `{ type: "challenge"; scopes: string[] | null; accountId: string | null }` and `{ type: "signed_out"; by: "user" | "company" }`. Record both in the README section "Shared engine exports".
-	- For an account, it calls `accessFor`, sets `target.scope.accountId`, and signs the Session JWT with `ath` (rule 23). It sends `Authorization: Bearer <token>`, or `Authorization: DPoP <token>` with a proof carrying `ath` (rule 22). It sends no proof with a Bearer token.
+	- For an account, it first refuses, with nothing sent, an account whose row belongs to another app user or another Added Company than `target.scope`, because the `account` id comes from the model. Then it calls `accessFor`, sets `target.scope.accountId`, and signs the Session JWT with `ath` (rule 23). It sends `Authorization: Bearer <token>`, or `Authorization: DPoP <token>` with a proof carrying `ath` (rule 22). It sends no proof with a Bearer token.
 	- It attaches a token only to a Session destination, which P3's check 1 and P5's `apiOperation` decide. A request with `auth` and no `target` is refused.
 	- On a 401 whose `WWW-Authenticate` has `error="use_dpop_nonce"`, it remembers the nonce and sends once more (rule 35).
 	- On a 401 with `invalid_token`, it calls `refreshAccount` with the generation it used and sends once more with a new Session JWT and proof. If the account is now signed out, it returns `signed_out`. A 401 means the Company did not act, so the resend cannot duplicate an action (spec 1.0:1461). These two resends happen with `resend: "never"` too, because a 401 is an answer and ADR 0007 governs only requests that got none.
 	- On a 401 with no code, or a 403 with `insufficient_scope`, it returns `challenge` to the caller, with `accountId` set to the account whose token was sent, or null.
 	- A signed-out request never carries an access token. A Session that has carried one account's token never carries another's.
 
-- [ ] **Check.** `test/poppy/tokens.test.ts` passes. Rotation stores the new token, and the old one stays when none comes back. Three refreshes carry the same `jkt`. `changed_dpop_key_at_refresh` ends signed out by the Company. Ten concurrent `accessFor` calls with an expired token, on separate pool connections, cause exactly one Mock token request and return the same access token, with `reuseDetection` on and no lineage revoked. `invalid_token` leads to one refresh and one resend. A 5xx at refresh leaves the row untouched.
+- [x] **Check.** `test/poppy/tokens.test.ts` passes. Rotation stores the new token, and the old one stays when none comes back. Three refreshes carry the same `jkt`. `changed_dpop_key_at_refresh` ends signed out by the Company. Ten concurrent `accessFor` calls with an expired token, on separate pool connections, cause exactly one Mock token request and return the same access token, with `reuseDetection` on and no lineage revoked. `invalid_token` leads to one refresh and one resend. A 5xx at refresh leaves the row untouched.
 
 ### Step 9. Challenges in `poppy_api_call` and `poppy_message`
 
@@ -671,7 +671,7 @@ The names are in the README section "Shared engine exports". These are the ones 
 
 28. Edit the internal route behind `poppy_message` (P3) and its tool. Add the optional input `account`. Its order matches item 27, with one difference that rule 33 requires. A 2xx answer with an `authorization` event, a matching `WWW-Authenticate`, or both is one need. The message was accepted, so the follow-up never sends it again. After a completed sign-in, the follow-up reads the conversation's events after its saved cursor, once, with the account's access token (spec 1.0:1773-1776). An `authorization` event with an unknown `error` value is still a need for its `scope` (spec 1.0:2122-2124). Whether a Company answers the earlier message on that read without a new message is inferred.
 
-- [ ] **Check.** `test/poppy/challenges.test.ts` passes. It covers one test per row of the table, multi-challenge headers, and a quoted `scope`. After sign-in, `poppy_api_call` sends its request exactly twice in total, and a second challenge returns `scope_not_granted`. `poppy_message` posts the message exactly once, and the Mock's count of message posts is 1. A sign-out followed by a challenge returns `signed_out` and opens no sign-in attempt.
+- [x] **Check.** `test/poppy/challenges.test.ts` passes. It covers one test per row of the table, multi-challenge headers, and a quoted `scope`. After sign-in, `poppy_api_call` sends its request exactly twice in total, and a second challenge returns `scope_not_granted`. `poppy_message` posts the message exactly once, and the Mock's count of message posts is 1. A sign-out followed by a challenge returns `signed_out` and opens no sign-in attempt.
 
 ### Step 10. Sign out, forget, and account deletion
 
@@ -707,7 +707,7 @@ The names are in the README section "Shared engine exports". These are the ones 
 
 34. Edit `app/pages/settings/companies.vue` and the `poppy_companies` tool. Under each Added Company, list its accounts with label (or "Account 1", "Account 2" by `signed_in_at`), scopes, and status. A signed-in account has a Sign out button. A signed-out account with retired tokens shows "Sign-out not confirmed by {Company}" and a Try again button that posts to the same route. `poppy_companies` returns `accounts: PoppyAccountSummary[]` on each entry of `added` in `PoppyCompaniesData`, so the model can pass `account`.
 
-- [ ] **Check.** `test/poppy/sign-out.test.ts` passes. Sign out revokes with `token_type_hint=refresh_token`, the assertion, and no proof. The Company User ID stays. The next request carries no `Authorization`. With the Mock's revoke endpoint down, the account is signed out here, the token stays retired, and a second Sign out with the endpoint up confirms it. Forget with the endpoint down still removes every row. `auth.$context` `internalAdapter.deleteUser` on an app user with two Added Companies revokes both at the Mock before the rows vanish.
+- [x] **Check.** `test/poppy/sign-out.test.ts` passes. Sign out revokes with `token_type_hint=refresh_token`, the assertion, and no proof. The Company User ID stays. The next request carries no `Authorization`. With the Mock's revoke endpoint down, the account is signed out here, the token stays retired, and a second Sign out with the endpoint up confirms it. Forget with the endpoint down still removes every row. `auth.$context` `internalAdapter.deleteUser` on an app user with two Added Companies revokes both at the Mock before the rows vanish.
 
 ### Step 11. Live smoke script
 
@@ -770,19 +770,19 @@ The tests pin only the edges. An expired token returns true. A token obtained no
 
 Every file below is new, so each test fails before the step because its module does not exist. Each test also ends with P3's `expectNoViolations(mock)`, or `expectViolations(mock, ids)` when it turns on a break.
 
-- [ ] `test/poppy/sign-in.test.ts` covers the refusals, reuse and expiry of sign-in attempts, PAR and plain URLs, `prompt=consent`, S256, the exact `redirect_uri`, a new `state` on each press, ownership 404s, `sign_in_refused` within an hour of `unauthorized_client`, and the `missing_prompt_consent` and `redirect_uri_mismatch` breaks.
-- [ ] `test/poppy/callback.test.ts` covers every stopping check, every row of the outcome table, scope subset, absent scope, zero scope with revocation, lazy expiry, `exchange_interrupted`, and the `wrong_iss` and `replayed_code` breaks.
-- [ ] `test/poppy/oauth.test.ts` covers assertion claims, 1,000 unique `jti` values, `aud` equal to the issuer, no resend after a timeout, one resend after `use_dpop_nonce` and after a 429, revocation outcomes, no OAuth field in any Wire log row, and the `replayed_assertion_jti` break.
-- [ ] `test/poppy/dpop.test.ts` covers proof claims, `htu` without query, `ath`, nonce memory, one key per Added Company, and no proofs without `ES256`.
-- [ ] `test/poppy/tokens.test.ts` covers rotation, the same `jkt` on every refresh, `invalid_grant` to signed out, `invalid_token` to one refresh and one resend, the 5xx case, the issuer change, ten concurrent refreshes making one token request, the Bearer and DPoP schemes, Session JWT `ath`, separate Sessions for two accounts, and the `changed_dpop_key_at_refresh` break.
-- [ ] `test/poppy/challenges.test.ts` covers the account choice table, header parsing, one resend for `poppy_api_call`, `scope_not_granted` on a second challenge, one message post for `poppy_message`, and `signed_out` with no new sign-in attempt.
-- [ ] `test/poppy/sign-out.test.ts` covers revocation shape, Company User ID kept, the signed-out next request, unconfirmed revocation and retry, step-up revoking the replaced token, forget with the Company down, and the Better Auth delete hook.
-- [ ] `test/poppy/secret-sweep.test.ts` runs a full sign-in, three refreshes, a step-up, and a sign out against the Mock. The Mock's tokens and codes carry the prefixes `mock_at_`, `mock_rt_`, and `mock_code_`. No tool result, internal answer, Wire log row, or captured console line contains one of them, a string starting with `eyJ`, or a Company URL with a query string.
+- [x] `test/poppy/sign-in.test.ts` covers the refusals, reuse and expiry of sign-in attempts, PAR and plain URLs, `prompt=consent`, S256, the exact `redirect_uri`, a new `state` on each press, ownership 404s, `sign_in_refused` within an hour of `unauthorized_client`, and the `missing_prompt_consent` and `redirect_uri_mismatch` breaks.
+- [x] `test/poppy/callback.test.ts` covers every stopping check, every row of the outcome table, scope subset, absent scope, zero scope with revocation, lazy expiry, `exchange_interrupted`, and the `wrong_iss` and `replayed_code` breaks.
+- [x] `test/poppy/oauth.test.ts` covers assertion claims, 1,000 unique `jti` values, `aud` equal to the issuer, no resend after a timeout, one resend after `use_dpop_nonce` and after a 429, revocation outcomes, no OAuth field in any Wire log row, and the `replayed_assertion_jti` break.
+- [x] `test/poppy/dpop.test.ts` covers proof claims, `htu` without query, `ath`, nonce memory, one key per Added Company, and no proofs without `ES256`.
+- [x] `test/poppy/tokens.test.ts` covers rotation, the same `jkt` on every refresh, `invalid_grant` to signed out, `invalid_token` to one refresh and one resend, the 5xx case, the issuer change, ten concurrent refreshes making one token request, the Bearer and DPoP schemes, Session JWT `ath`, separate Sessions for two accounts, and the `changed_dpop_key_at_refresh` break.
+- [x] `test/poppy/challenges.test.ts` covers the account choice table, header parsing, one resend for `poppy_api_call`, `scope_not_granted` on a second challenge, one message post for `poppy_message`, and `signed_out` with no new sign-in attempt.
+- [x] `test/poppy/sign-out.test.ts` covers revocation shape, Company User ID kept, the signed-out next request, unconfirmed revocation and retry, step-up revoking the replaced token, forget with the Company down, and the Better Auth delete hook.
+- [x] `test/poppy/secret-sweep.test.ts` runs a full sign-in, three refreshes, a step-up, and a sign out against the Mock. The Mock's tokens and codes carry the prefixes `mock_at_`, `mock_rt_`, and `mock_code_`. No tool result, internal answer, Wire log row, or captured console line contains one of them, a string starting with `eyJ`, or a Company URL with a query string.
 
 ### Live
 
 - [ ] **Sign in through chat against the Mock Company.** Run `pnpm poppy:mock --knobs par=required,dpop=nonce,rotateRefreshTokens` and `pnpm dev` with the local setup from the README section "Local development", with `localhost:4010` added for your app user through the add page. In chat, ask for the Mock orders. Click the card, press Continue, then press Approve as personal on the Mock page. Pass when the chat shows the orders within 5 seconds of the approval, the page says "You can return to your chat", the Wire log shows one PAR and one code exchange, and Ctrl-C in the `pnpm poppy:mock` terminal prints `violations: 0`.
-- [ ] **Decline.** Repeat, and press Deny on the Mock page. Pass when the page says "You declined" and the chat says the sign-in was declined.
+- [x] **Decline.** Repeat, and press Deny on the Mock page. Pass when the page says "You declined" and the chat says the sign-in was declined.
 - [ ] **Step-up.** After the first box, ask for an action that needs `orders:write`. Approve again. Pass when the action completes and the Mock's state shows the old refresh token revoked.
 - [ ] **Forwarded link fails.** Copy the Company URL that Continue opens and finish the Mock approval in a private window where a different app user has a login session. Pass when that window shows "This sign-in was started in another browser", the Wire log shows no code exchange, and the original sign-in attempt is still pending.
 - [ ] **Sign out and forget.** On the Companies page, press Sign out on the Mock account, then ask for the orders again. Pass when the page shows Signed out, the Mock shows the token revoked, and the chat says the account is signed out and asks whether to sign in again, with no card. Then press Forget. Pass when the Added Company is gone and the Mock shows no live refresh token.
@@ -792,9 +792,9 @@ Every file below is new, so each test fails before the step because its module d
 
 Each budget is a guess until the first run, which becomes the baseline.
 
-- [ ] **`sign_in_callback_ms`.** The probe is `pnpm test test/poppy/sign-in.perf.test.ts`, which runs 50 sign-ins against the in-process Mock and times the callback from request start to the 303. It fails when p95 exceeds 800 ms.
-- [ ] **`refresh_contention_p95_ms`.** The same file runs 20 concurrent `accessFor` calls on one account with an expired token, with `tokenDelayMs: 200` on the Mock. It fails when the Mock counts more than one token request, or when p95 exceeds 700 ms.
-- [ ] **`token_requests_per_account_hour`.** The same file sends one request a minute for 60 minutes on a fake clock, with `accessTokenTtlSeconds: 3600`. It fails when the Mock counts more than 2 refreshes. This number follows from the owner's `refreshDue`.
+- [x] **`sign_in_callback_ms`.** The probe is `pnpm test test/poppy/sign-in.perf.test.ts`, which runs 50 sign-ins against the in-process Mock and times the callback from request start to the 303. It fails when p95 exceeds 800 ms.
+- [x] **`refresh_contention_p95_ms`.** The same file runs 20 concurrent `accessFor` calls on one account with an expired token, with `tokenDelayMs: 200` on the Mock. It fails when the Mock counts more than one token request, or when p95 exceeds 700 ms.
+- [x] **`token_requests_per_account_hour`.** The same file sends one request a minute for 60 minutes on a fake clock, with `accessTokenTtlSeconds: 3600`. It fails when the Mock counts more than 2 refreshes. This number follows from the owner's `refreshDue`.
 
 ### Production
 

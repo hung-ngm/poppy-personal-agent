@@ -2,6 +2,7 @@ import { vi } from "vitest";
 import { callApi, searchApi } from "../../../server/utils/poppy/api-call";
 import { listCompaniesForTool, proposeCompany } from "../../../server/utils/poppy/added-companies";
 import type { PoppyDeps } from "../../../server/utils/poppy/deps";
+import { readSignInState, requestSignIn } from "../../../server/utils/poppy/sign-in";
 import { isPoppyCallbackUrl, storeCallbackUrl, waitState } from "../../../server/utils/poppy/waits";
 import type { PoppyAct, PoppyApiCallInput, PoppyCallScope } from "../../../shared/types/poppy";
 
@@ -35,6 +36,15 @@ export function serveInternalApi(deps: PoppyDeps | null): InternalCall[] {
       const { userId, eveSessionId, callId, ...input } = body as PoppyCallScope & PoppyApiCallInput;
       const scope = { userId, eveSessionId, callId };
       return json(200, path === "api/search" ? await searchApi(deps, scope, input) : await callApi(deps, scope, input));
+    }
+    if (method === "POST" && path === "sign-ins") {
+      const { userId, eveSessionId, callId, company, scopes, account } = body as PoppyCallScope & { company: string; scopes: string[]; account?: string };
+      return json(200, await requestSignIn(deps, { userId, eveSessionId, callId }, { company, scopes, account }));
+    }
+    const signIn = /^sign-ins\/([^/]+)$/.exec(path);
+    if (method === "GET" && signIn) {
+      const state = await readSignInState(deps, call.query.userId!, decodeURIComponent(signIn[1]!));
+      return state ? json(200, state) : json(404, {});
     }
     if (method === "GET" && wait && !wait[3]) {
       const state = await waitState(deps, wait[1] as PoppyAct, wait[2]!, call.query.userId!);

@@ -75,7 +75,7 @@ beforeAll(async () => {
     resend: "safe",
     company: "mock.test",
     userId,
-    target: { scope: { userId, addedCompanyId: found.added.id, eveSessionId: "eve_bench" }, company: found.company, companyUserId: found.added.companyUserId! },
+    target: { scope: { userId, addedCompanyId: found.added.id, eveSessionId: "eve_bench", accountId: null }, company: found.company, companyUserId: found.added.companyUserId! },
   };
   key = await delegatedKeyFor(deps, found.added);
 

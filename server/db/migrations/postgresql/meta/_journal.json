@@ -22,6 +22,13 @@
       "when": 1797340262190,
       "tag": "0002_clever_bruce_banner",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797344825535,
+      "tag": "0003_simple_fat_cobra",
+      "breakpoints": true
     }
   ]
 }

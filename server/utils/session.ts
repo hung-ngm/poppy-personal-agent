@@ -17,3 +17,11 @@ export async function requireSessionUserId(event: H3Event): Promise<string> {
 
   return session.user.id;
 }
+
+export async function readLoginSession(event: H3Event): Promise<{ userId: string; sessionId: string } | null> {
+  const session = await auth.api.getSession({
+    headers: fromNodeHeaders(getNodeRequest(event).headers),
+  });
+  if (!session?.user?.id || !session.session?.id) return null;
+  return { userId: session.user.id, sessionId: session.session.id };
+}

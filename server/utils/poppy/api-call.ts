@@ -6,14 +6,20 @@ import type {
   PoppyApiSearchData,
   PoppyApiSearchInput,
   PoppyCallScope,
+  PoppyInternalAnswer,
   PoppyToolResult,
 } from "../../../shared/types/poppy";
-import { findAddedCompany } from "./added-companies";
+import { signInError } from "../../../shared/utils/poppy-sign-in";
+import { accountsFor } from "./accounts";
+import { chooseAccount } from "./challenges";
+import { followUpStep, readSignInMetadata, signInForChallenge } from "./sign-in";
+import { freshAddedCompany } from "./added-companies";
+import type { StaleCompanyFailure } from "./added-companies";
 import { budgetCompanyText, COMPANY_TEXT_LIMIT, toCompanyText } from "./company-text";
 import { isAllowedDomain } from "./config";
 import type { PoppyDeps } from "./deps";
 import { discoverCompany, normalizeDomain } from "./discovery";
-import { companyRequest, endpointKey, isUnder, protocolEndpoints, retryAfterMs } from "./engine";
+import { ACCOUNT_NOT_THE_CALLERS, companyRequest, endpointKey, isUnder, protocolEndpoints, retryAfterMs } from "./engine";
 import type { CompanyAnswer, SessionTarget, StoppedCode } from "./engine";
 import { parseJsonStrict } from "./fetch";
 import { idempotencyKeyFor, requestIdFor } from "./ids";
@@ -60,11 +66,18 @@ function cleanScopes(scopes: readonly string[]): string {
   return cleaned.length === 0 ? "none" : cleaned.join(" ");
 }
 
+function staleCompanyError(failure: StaleCompanyFailure, domain: string): ApiError {
+  if (failure === "company_not_added") return apiError("company_not_added", `Ask the user to add ${domain} first with poppy_propose_company.`);
+  if (failure === "company_identity_changed") return apiError("company_identity_changed", `The identity of ${domain} changed. Ask the user to add it again.`);
+  if (failure === "not_allowed" || failure === "blocked") return apiError("company_not_allowed", `This deployment does not allow ${domain}.`);
+  return apiError("company_unavailable", `The Poppy document of ${domain} could not be read again.`);
+}
+
 async function addedCompany(deps: PoppyDeps, scope: PoppyCallScope, requested: string): Promise<Added | ApiError> {
   const domain = normalizeDomain(requested);
   if (domain === null) return apiError("invalid_domain", "That is not a Company domain such as shop.example.com.");
-  const found = await findAddedCompany(deps, scope.userId, domain);
-  if (!found) return apiError("company_not_added", `Ask the user to add ${domain} first with poppy_propose_company.`);
+  const found = await freshAddedCompany(deps, scope.userId, domain);
+  if ("failure" in found) return staleCompanyError(found.failure, domain);
   if (!isAllowedDomain(deps.config, domain)) return apiError("company_not_allowed", `This deployment does not allow ${domain}.`);
   return { domain, ...found };
 }
@@ -342,7 +355,11 @@ function outcomeOf(deps: PoppyDeps, answer: CompanyAnswer): SendOutcome {
   return answer.type === "maybe_sent" ? { kind: "no_answer" } : { kind: "not_sent" };
 }
 
-export async function callApi(deps: PoppyDeps, scope: PoppyCallScope, input: PoppyApiCallInput): Promise<PoppyToolResult<PoppyApiCallData>> {
+export async function callApi(deps: PoppyDeps, scope: PoppyCallScope, input: PoppyApiCallInput): Promise<PoppyInternalAnswer<PoppyApiCallData>> {
+  const followUpKey = requestIdFor(deps.requestIdKey, scope, "follow_up");
+  const followUp = await followUpStep(deps, scope.userId, followUpKey);
+  if (followUp.kind === "park") return followUp.park;
+  if (followUp.kind === "settled") return signInError(followUp.code, normalizeDomain(input.domain) ?? input.domain);
   const found = await indexFor(deps, scope, input);
   if ("status" in found) return found;
   const { added, index } = found;
@@ -352,10 +369,6 @@ export async function callApi(deps: PoppyDeps, scope: PoppyCallScope, input: Pop
   if (operation.unsupported !== null) {
     return apiError("unsupported_operation", `This operation cannot be called: ${operation.unsupported}.`);
   }
-  if (operation.signIn.required) {
-    return apiError("sign_in_required", `This operation needs the user's account at ${domain}. Scopes ${cleanScopes(operation.signIn.scopes)}.`);
-  }
-
   const checked = checkArguments(operation, input, index.apis[operation.api]!.dialect);
   if (Array.isArray(checked)) {
     const listed = checked.map((problem) => `${problem.path === "" ? "value" : problem.path} ${problem.problem}`).join("; ");
@@ -375,7 +388,7 @@ export async function callApi(deps: PoppyDeps, scope: PoppyCallScope, input: Pop
     ...(idempotencyKey === undefined ? {} : { "idempotency-key": idempotencyKey }),
   };
   const target: SessionTarget = {
-    scope: { userId: scope.userId, addedCompanyId: added.added.id, eveSessionId: scope.eveSessionId },
+    scope: { userId: scope.userId, addedCompanyId: added.added.id, eveSessionId: scope.eveSessionId, accountId: null },
     company: added.company,
     companyUserId: added.added.companyUserId!,
     apiOperation: { serverUrl: operation.serverUrl, pathTemplate: operation.pathTemplate },
@@ -385,6 +398,8 @@ export async function callApi(deps: PoppyDeps, scope: PoppyCallScope, input: Pop
   let delaySoFarMs = 0;
   let resent = 0;
   let restarted = false;
+  let accountId = followUp.kind === "send" ? followUp.accountId : input.account ?? null;
+  let chosen = followUp.kind === "send";
   for (;;) {
     const answer = await companyRequest(deps, {
       step: "api_call",
@@ -397,7 +412,38 @@ export async function callApi(deps: PoppyDeps, scope: PoppyCallScope, input: Pop
       company: domain,
       userId: scope.userId,
       target,
+      ...(accountId === null ? {} : { auth: { kind: "account" as const, accountId } }),
     });
+    if (answer.type === "signed_out") return signInError("signed_out", domain);
+    if (answer.type === "refused" && answer.reason === ACCOUNT_NOT_THE_CALLERS) {
+      return apiError("account_unknown", `That account is not one of the user's accounts at ${domain}. poppy_companies lists them.`);
+    }
+    if (answer.type === "challenge") {
+      if (chosen) return signInError("scope_not_granted", domain);
+      const meta = readSignInMetadata(added.company);
+      if ("refused" in meta) return signInError(meta.refused, domain);
+      const choice = chooseAccount(deps, {
+        accounts: await accountsFor(deps, scope.userId, added.added.id, meta.issuer),
+        needed: answer.scopes ?? (operation.signIn.required ? operation.signIn.scopes : null),
+        sentWith: answer.accountId,
+        requested: input.account ?? null,
+      });
+      if (choice.kind === "error") return signInError(choice.code, domain);
+      if (choice.kind === "sign_in") {
+        return signInForChallenge(deps, {
+          userId: scope.userId,
+          addedCompanyId: added.added.id,
+          domain,
+          needed: answer.scopes ?? operation.signIn.scopes,
+          target: choice.target,
+          followUp: { key: followUpKey, tool: "poppy_api_call" },
+        });
+      }
+      accountId = choice.accountId;
+      chosen = true;
+      resent++;
+      continue;
+    }
     if (answer.type === "stopped") {
       if (answer.code !== "session_ended" || restarted) return stoppedResult(deps, scope, domain, answer.code);
       restarted = true;

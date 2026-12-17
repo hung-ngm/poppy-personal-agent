@@ -10,7 +10,7 @@
           "authorizationCode": {
             "authorizationUrl": "/oauth/authorize",
             "tokenUrl": "/oauth/token",
-            "scopes": { "orders:read": "Read your orders" }
+            "scopes": { "orders:read": "Read your orders", "orders:write": "Add notes to your orders" }
           }
         }
       }
@@ -76,6 +76,19 @@
         "operationId": "listOrders",
         "summary": "List your orders",
         "security": [{ "account": ["orders:read"] }],
+        "responses": { "200": { "$ref": "#/components/responses/Ok" } }
+      }
+    },
+    "/orders/{id}/note": {
+      "post": {
+        "operationId": "addOrderNote",
+        "summary": "Add a note to one of your orders",
+        "security": [{ "account": ["orders:write"] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "minLength": 1 } }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "type": "object", "required": ["note"], "properties": { "note": { "type": "string", "maxLength": 200 } } } } }
+        },
         "responses": { "200": { "$ref": "#/components/responses/Ok" } }
       }
     },

@@ -5,19 +5,21 @@ import type { CompanyText, PoppyCallScope } from "../../../shared/types/poppy";
 import { budgetCompanyText, COMPANY_TEXT_LIMIT, messageText, toCompanyText } from "./company-text";
 import type { CompanyMessage } from "./company-text";
 import type { PoppyDeps } from "./deps";
-import { companyErrorCode, companyRequest } from "./engine";
+import { challengeScope, parseChallenges } from "./challenges";
+import { ACCOUNT_NOT_THE_CALLERS, companyErrorCode, companyRequest } from "./engine";
 import type { CompanyAnswer, CompanyUrl, SessionTarget, WireStep } from "./engine";
 import { parseJsonStrict } from "./fetch";
 import { newLocalId, PROTOCOL_ID, requestIdFor } from "./ids";
 import { ensureSession } from "./sessions";
 import { implementedFor } from "./versions";
 
-export type ConversationCall = PoppyCallScope & { added: AddedCompanyRow; company: CompanyRow };
+export type ConversationCall = PoppyCallScope & { added: AddedCompanyRow; company: CompanyRow; accountId?: string | null };
 
 export type ConversationStep = {
   conversation: ConversationRow;
   companyText: CompanyText[];
   signInRequested: boolean;
+  signInScopes: string[] | null;
   directRequested: boolean;
   missedEvents: boolean;
   heldMs: number;
@@ -45,6 +47,7 @@ export const CONVERSATION_ERRORS = {
   company_not_allowed: "The Company is not on this deployment's Company allowlist.",
   company_blocked: "This deployment never contacts that Company.",
   request_refused: "The request was refused before it was sent.",
+  account_unknown: "That account is not one of the User's accounts at this Company. poppy_companies lists them.",
   no_compatible_version: "The Company does not support a protocol version this deployment speaks.",
   no_conversation_endpoint: "The Company does not offer conversations.",
   invalid_session: "The Company rejected this deployment's Session. The Operator needs to check the identity.",
@@ -64,6 +67,25 @@ export class ConversationFailure extends Error {
     super(CONVERSATION_ERRORS[code]);
     this.name = "ConversationFailure";
     this.code = code;
+  }
+}
+
+export class ConversationNeedsAccount extends Error {
+  readonly scopes: string[] | null;
+  readonly accountId: string | null;
+
+  constructor(scopes: string[] | null, accountId: string | null) {
+    super("The Company asks for the User's account before it accepts this request.");
+    this.name = "ConversationNeedsAccount";
+    this.scopes = scopes;
+    this.accountId = accountId;
+  }
+}
+
+export class ConversationSignedOut extends Error {
+  constructor() {
+    super("The account this conversation uses is signed out.");
+    this.name = "ConversationSignedOut";
   }
 }
 
@@ -130,7 +152,7 @@ function isError(answer: CompanyAnswer, status: number, code: string): boolean {
   return answer.type === "answered" && answer.status === status && companyErrorCode(answer.body) === code;
 }
 
-export function failureFor(answer: CompanyAnswer): ConversationFailure {
+export function failureFor(answer: CompanyAnswer): ConversationFailure | ConversationNeedsAccount | ConversationSignedOut {
   switch (answer.type) {
     case "answered": {
       const code = companyErrorCode(answer.body);
@@ -147,19 +169,24 @@ export function failureFor(answer: CompanyAnswer): ConversationFailure {
     case "refused":
       if (answer.reason === "not_allowed") return new ConversationFailure("company_not_allowed");
       if (answer.reason === "blocked") return new ConversationFailure("company_blocked");
+      if (answer.reason === ACCOUNT_NOT_THE_CALLERS) return new ConversationFailure("account_unknown");
       return new ConversationFailure("request_refused");
     case "never_sent":
     case "maybe_sent":
       return new ConversationFailure("company_unreachable");
     case "stopped":
       return new ConversationFailure(answer.code);
+    case "challenge":
+      return new ConversationNeedsAccount(answer.scopes, answer.accountId);
+    case "signed_out":
+      return new ConversationSignedOut();
   }
 }
 
 function targetFor(call: ConversationCall): SessionTarget {
   if (call.added.companyUserId === null) throw new TypeError("a conversation needs an Added Company");
   return {
-    scope: { userId: call.userId, addedCompanyId: call.added.id, eveSessionId: call.eveSessionId },
+    scope: { userId: call.userId, addedCompanyId: call.added.id, eveSessionId: call.eveSessionId, accountId: null },
     company: call.company,
     companyUserId: call.added.companyUserId,
   };
@@ -186,6 +213,7 @@ function request(deps: PoppyDeps, call: ConversationCall, input: { step: WireSte
     company: call.added.requestedDomain,
     userId: call.userId,
     target: targetFor(call),
+    ...(call.accountId ? { auth: { kind: "account" as const, accountId: call.accountId } } : {}),
   });
 }
 
@@ -250,7 +278,7 @@ async function readPages(
   return { pages, startCursor, missed, heldMs };
 }
 
-type EventEntry = { id: string; known: boolean; text: CompanyText | null; signIn: boolean; direct: boolean };
+type EventEntry = { id: string; known: boolean; text: CompanyText | null; signIn: boolean; signInScopes: string[] | null; direct: boolean };
 
 function entriesFor(call: ConversationCall, conversation: ConversationRow, pages: readonly ReadPage[]): EventEntry[] {
   const known = new Set(conversation.handledEventIds);
@@ -261,14 +289,17 @@ function entriesFor(call: ConversationCall, conversation: ConversationRow, pages
     if (!isObject(event)) continue;
     const id = protocolId(event.id);
     if (id === null) continue;
-    const entry: EventEntry = { id, known: known.has(id), text: null, signIn: false, direct: false };
+    const entry: EventEntry = { id, known: known.has(id), text: null, signIn: false, signInScopes: null, direct: false };
     known.add(id);
     entries.push(entry);
     if (entry.known) continue;
     if (event.type === "message" && isObject(event.message) && !sent.has(String(event.message.id))) {
       entry.text = toCompanyText(company, messageText(event.message as CompanyMessage));
     }
-    if (event.type === "authorization") entry.signIn = true;
+    if (event.type === "authorization") {
+      entry.signIn = true;
+      entry.signInScopes = typeof event.scope === "string" ? event.scope.split(" ").filter((scope) => scope !== "") : null;
+    }
     if (event.type === "user_requested") {
       entry.direct = true;
       const reason = typeof event.reason === "string" ? event.reason : "";
@@ -285,6 +316,7 @@ async function handleRead(
   read: Pages & { heldMs: number },
   readKey: string,
   textBudget: number,
+  answerNeed: string[] | null = null,
 ): Promise<ConversationStep> {
   const entries = entriesFor(call, conversation, read.pages);
   const withText = entries.filter((entry) => entry.text !== null);
@@ -311,13 +343,19 @@ async function handleRead(
       const text = kept.get(entry);
       return text ? [text] : [];
     }),
-    signInRequested: handled.some((entry) => entry.signIn),
+    signInRequested: answerNeed !== null || handled.some((entry) => entry.signIn),
+    signInScopes: neededScopes(answerNeed, handled),
     directRequested: handled.some((entry) => entry.direct),
     missedEvents: read.missed,
     heldMs: read.heldMs,
     newEvents: handled.length,
     deferredText: deferredIndex !== -1,
   };
+}
+
+function neededScopes(answerNeed: string[] | null, handled: readonly EventEntry[]): string[] | null {
+  const scopes = [...(answerNeed ?? []), ...handled.flatMap((entry) => entry.signInScopes ?? [])];
+  return scopes.length === 0 ? null : [...new Set(scopes)];
 }
 
 export async function commitRead(deps: PoppyDeps, conversation: ConversationRow, key: string | null): Promise<ConversationRow> {
@@ -413,6 +451,8 @@ export async function sendMessage(
   }
 
   const page = parsePage(answer.body);
+  const challenges = parseChallenges(answer.headers.get("www-authenticate"));
+  const answerNeed = challenges.length === 0 ? null : challengeScope(challenges) ?? [];
   const companyConversationId = sending.companyConversationId ?? protocolId(parseBody(answer.body)?.conversation_id);
   if (companyConversationId === null) {
     await settleLastRequest(deps, sending, requestId, null);
@@ -427,7 +467,7 @@ export async function sendMessage(
   const read = page
     ? await readPages(deps, call, accepted, 0, { page, startCursor, missed })
     : await readPages(deps, call, accepted, 0);
-  return handleRead(deps, call, accepted, { ...read, heldMs: page ? heldMs : read.heldMs }, readKey, textBudget);
+  return handleRead(deps, call, accepted, { ...read, heldMs: page ? heldMs : read.heldMs }, readKey, textBudget, answerNeed);
 }
 
 export async function startConversation(

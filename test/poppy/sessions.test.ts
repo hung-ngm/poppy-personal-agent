@@ -18,7 +18,7 @@ async function setup() {
   const deps = await testDeps(mock);
   const userId = await insertUser(deps.db, "alice");
   const added = await markAdded(deps, userId, "mock.test");
-  const scope: SessionScope = { userId, addedCompanyId: added.id, eveSessionId: "eve_1" };
+  const scope: SessionScope = { userId, addedCompanyId: added.id, eveSessionId: "eve_1", accountId: null };
   const sessions = () => deps.db.select().from(poppySessions).orderBy(poppySessions.startedAt);
   return { deps, scope, sessions };
 }

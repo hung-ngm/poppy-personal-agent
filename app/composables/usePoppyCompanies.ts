@@ -6,6 +6,7 @@ const COMPANIES_KEY = "poppy-companies";
 
 export function usePoppyCompanies() {
   const forgetting = ref<string | null>(null);
+  const signingOut = ref<string | null>(null);
   const { data, pending, error, refresh: refetch } = useFetch<PoppyCompanies>("/api/poppy/companies", {
     key: COMPANIES_KEY,
     server: false,
@@ -17,14 +18,27 @@ export function usePoppyCompanies() {
     await refetch();
   }
 
-  async function forget(id: string) {
+  async function forget(id: string): Promise<{ signOutConfirmed: boolean }> {
     forgetting.value = id;
     try {
-      await $fetch(`/api/poppy/companies/${id}`, { method: "DELETE" });
+      const outcome = await $fetch<{ signOutConfirmed: boolean }>(`/api/poppy/companies/${id}`, { method: "DELETE" });
       await refresh();
+      return outcome;
     }
     finally {
       forgetting.value = null;
+    }
+  }
+
+  async function signOut(accountId: string): Promise<{ confirmed: boolean }> {
+    signingOut.value = accountId;
+    try {
+      const outcome = await $fetch<{ confirmed: boolean }>(`/api/poppy/accounts/${accountId}/sign-out`, { method: "POST" });
+      await refresh();
+      return outcome;
+    }
+    finally {
+      signingOut.value = null;
     }
   }
 
@@ -36,5 +50,5 @@ export function usePoppyCompanies() {
     onUnmounted(() => window.removeEventListener("focus", onFocus));
   });
 
-  return { data, pending, error, refresh, forget, forgetting };
+  return { data, pending, error, refresh, forget, forgetting, signOut, signingOut };
 }

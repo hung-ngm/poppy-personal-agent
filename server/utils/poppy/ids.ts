@@ -2,13 +2,13 @@ import { createHmac, randomBytes } from "node:crypto";
 
 export const PROTOCOL_ID = /^[A-Za-z0-9_-]{1,256}$/;
 
-export type LocalIdPrefix = "pco" | "pac" | "pky" | "pss" | "pcv" | "pwt";
+export type LocalIdPrefix = "pco" | "pac" | "pky" | "pss" | "pcv" | "pwt" | "psi" | "pau";
 
-export type RequestIdPurpose = "message" | "close" | "api_call";
+export type RequestIdPurpose = "message" | "close" | "api_call" | "follow_up";
 
 export type CallScope = { eveSessionId: string; callId: string };
 
-const REQUEST_ID_PREFIXES: Record<RequestIdPurpose, string> = { message: "msg", close: "cls", api_call: "api" };
+const REQUEST_ID_PREFIXES: Record<RequestIdPurpose, string> = { message: "msg", close: "cls", api_call: "api", follow_up: "fup" };
 const TOKEN_LENGTH = 22;
 
 export function randomToken(): string {

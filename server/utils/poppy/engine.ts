@@ -4,7 +4,11 @@ import type { CompanyRow, SessionRow } from "../../db/schema/poppy";
 import { isAllowedDomain, isBlockedDomain } from "./config";
 import type { PoppyDeps } from "./deps";
 import type { HttpMethod, SafeAnswer } from "./fetch";
+import { accessFor, isAccountOf, refreshAccount } from "./accounts";
+import type { AccountAccess } from "./accounts";
+import { challengeError, challengeScope, parseChallenges } from "./challenges";
 import { randomToken } from "./ids";
+import { accessTokenHash, dpopProof, rememberDpopNonce } from "./dpop";
 import { delegatedKeyFor } from "./keys";
 import { htuFor, signSessionJwt } from "./session-jwt";
 import { endSession, ensureSession } from "./sessions";
@@ -17,7 +21,8 @@ import type { WireRow } from "./wire-log";
 export type WireStep =
   | "poppy_json" | "supported_version" | "protected_resource" | "authorization_server"
   | "conversation_start" | "conversation_message" | "conversation_events" | "conversation_close"
-  | "api_document" | "api_call";
+  | "api_document" | "api_call"
+  | "oauth_par" | "oauth_token" | "oauth_revoke";
 
 export type CompanyUrl = {
   base: string;
@@ -35,6 +40,8 @@ export type SessionTarget = {
   apiOperation?: ApiOperationTarget;
 };
 
+export type AccountAuth = { kind: "account"; accountId: string };
+
 export type CompanyRequest = {
   step: WireStep;
   method: HttpMethod;
@@ -50,6 +57,8 @@ export type CompanyRequest = {
   target?: SessionTarget;
   approval?: string;
   extensions?: string;
+  dpopKeyId?: string;
+  auth?: AccountAuth;
 };
 
 export type StoppedCode = "invalid_session" | "session_ended" | "version_unsupported" | "rate_limited" | "too_large" | "extensions_changed";
@@ -60,11 +69,14 @@ export type CompanyAnswer =
   | { type: "refused"; reason: string }
   | { type: "never_sent" }
   | { type: "maybe_sent" }
-  | { type: "stopped"; code: StoppedCode };
+  | { type: "stopped"; code: StoppedCode }
+  | { type: "challenge"; scopes: string[] | null; accountId: string | null }
+  | { type: "signed_out"; by: "user" | "company" };
 
 export const DISCOVERY_STEPS: ReadonlySet<WireStep> = new Set(["poppy_json", "supported_version", "protected_resource", "authorization_server"]);
 export const DISCOVERY_CAPS = { timeoutMs: 5_000, maxBytes: 100_000 } as const;
 export const PROTOCOL_CAPS = { timeoutMs: 10_000, maxBytes: 1_000_000 } as const;
+export const ACCOUNT_NOT_THE_CALLERS = "account_not_the_callers";
 export const MAX_RESENDS = 2;
 export const LONGEST_RETRY_AFTER_WAIT_MS = 5_000;
 export const RETRY_AFTER_DEFAULT_MS = 1_000;
@@ -80,7 +92,7 @@ const HEADERS_THE_ENGINE_OWNS = /^(?:authorization|dpop|cookie|poppy-.*)$/i;
 export const KNOWN_ERROR_CODES: ReadonlySet<string> = new Set([
   "invalid_token", "insufficient_scope", "invalid_session", "session_ended", "version_unsupported", "extension_required",
   "conversation_not_found", "conversation_closed", "direct_conversation_open", "request_id_conflict", "invalid_cursor",
-  "cursor_expired", "invalid_request", "version_mismatch",
+  "cursor_expired", "invalid_request", "version_mismatch", "use_dpop_nonce",
 ]);
 
 type RenderedUrl = { url: URL; pathTemplate: string };
@@ -254,7 +266,13 @@ async function holdCompanyBack(deps: PoppyDeps, companyId: string, waitMs: numbe
     .where(eq(poppyCompanies.id, companyId));
 }
 
-async function sessionHeaders(deps: PoppyDeps, request: CompanyRequest, session: LiveSession, url: URL): Promise<Record<string, string>> {
+async function sessionHeaders(
+  deps: PoppyDeps,
+  request: CompanyRequest,
+  session: LiveSession,
+  url: URL,
+  access: AccountAccess | undefined,
+): Promise<Record<string, string>> {
   const { target, row } = session;
   const key = await delegatedKeyFor(deps, { id: target.scope.addedCompanyId, userId: target.scope.userId, companyUserId: target.companyUserId });
   const jwt = signSessionJwt(key, {
@@ -266,6 +284,7 @@ async function sessionHeaders(deps: PoppyDeps, request: CompanyRequest, session:
     htu: htuFor(url),
     iat: Math.floor(deps.now() / 1000),
     jti: randomToken(),
+    ...(access === undefined ? {} : { ath: accessTokenHash(access.accessToken) }),
   });
   return {
     "Poppy-Session": jwt,
@@ -331,19 +350,39 @@ export async function companyRequest(deps: PoppyDeps, request: CompanyRequest): 
 
   const firstGate = hostGate(deps, request.company, rendered.url);
   if (firstGate) return refuse(firstGate);
+  let access: AccountAccess | undefined;
+  if (request.auth) {
+    if (!request.target) return refuse("token_without_session");
+    if (!await isAccountOf(deps, request.auth.accountId, request.target.scope)) return refuse(ACCOUNT_NOT_THE_CALLERS);
+    const got = await accessFor(deps, request.auth.accountId);
+    if ("signedOut" in got) return { type: "signed_out", by: got.signedOut };
+    if ("error" in got) return { type: "never_sent" };
+    access = got;
+  }
   if (request.target) {
-    const opened = await openSession(deps, { ...request, target: request.target }, rendered.url, refuse);
+    const target = { ...request.target, scope: { ...request.target.scope, accountId: access?.accountId ?? null } };
+    const opened = await openSession(deps, { ...request, target }, rendered.url, refuse);
     if ("type" in opened) return opened;
     session = opened;
   }
 
   let resends = 0;
   let restarted = false;
+  let nonceResent = false;
+  let refreshed = false;
   for (let attempt = 1; ; attempt++) {
     const gate = hostGate(deps, request.company, rendered.url);
     if (gate) return refuse(gate, attempt);
 
-    const headers = { ...request.headers, ...(session ? await sessionHeaders(deps, request, session, rendered.url) : {}) };
+    const proofKey = request.dpopKeyId ?? (access?.tokenType === "DPoP" ? access.dpopKeyId ?? undefined : undefined);
+    const headers = {
+      ...request.headers,
+      ...(session ? await sessionHeaders(deps, request, session, rendered.url, access) : {}),
+      ...(access === undefined ? {} : { Authorization: `${access.tokenType} ${access.accessToken}` }),
+      ...(proofKey === undefined
+        ? {}
+        : { DPoP: await dpopProof(deps, proofKey, { method: request.method, url: rendered.url.href, accessToken: access?.accessToken }) }),
+    };
     const started = deps.now();
     const answer = await deps.fetch({
       method: request.method,
@@ -361,6 +400,8 @@ export async function companyRequest(deps: PoppyDeps, request: CompanyRequest): 
       resends++;
     };
 
+    const nonce = answer.type === "answered" ? answer.headers.get("dpop-nonce") : null;
+    if (nonce !== null && proofKey !== undefined) rememberDpopNonce(rendered.url.href, nonce);
     if (answer.type === "refused") return { type: "refused", reason: answer.reason };
     if (answer.type === "too_large") return { type: "stopped", code: "too_large" };
     if (answer.type === "never_sent" || answer.type === "maybe_sent") {
@@ -387,6 +428,25 @@ export async function companyRequest(deps: PoppyDeps, request: CompanyRequest): 
       continue;
     }
 
+    if (session && (status === 401 || status === 403)) {
+      const challenges = parseChallenges(answerHeaders.get("www-authenticate"));
+      const error = challengeError(challenges);
+      if (status === 401 && error === "use_dpop_nonce" && proofKey !== undefined && nonce !== null && !nonceResent) {
+        nonceResent = true;
+        continue;
+      }
+      if (status === 401 && error === "invalid_token" && access !== undefined && !refreshed) {
+        refreshed = true;
+        const renewed = await refreshAccount(deps, access.accountId, access.generation);
+        if ("signedOut" in renewed) return { type: "signed_out", by: renewed.signedOut };
+        if ("error" in renewed) return answer;
+        access = renewed;
+        continue;
+      }
+      if ((status === 401 && error === null) || (status === 403 && error === "insufficient_scope")) {
+        return { type: "challenge", scopes: challengeScope(challenges), accountId: access?.accountId ?? null };
+      }
+    }
     if (session && status === 400) {
       const code = companyErrorCode(answer.body);
       if (code === "invalid_session") return { type: "stopped", code: "invalid_session" };

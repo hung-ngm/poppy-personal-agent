@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { json, OPENAPI_PATH } from "./discovery.ts";
 import type { MockHosts, MockResponse } from "./discovery.ts";
+import { grantsScope, MOCK_ORDERS } from "./authorization-server.ts";
+import type { MockAccess } from "./authorization-server.ts";
 import type { MockKnobs } from "./knobs.ts";
 import type { Inbound } from "./session.ts";
 
@@ -8,6 +10,7 @@ export const SHOP_PATH = "/shop";
 export const SIGNED_IMAGE_URL = "https://img.mock.test/p.png?sig=abc";
 export const RATE_LIMIT_ONCE_S = 2;
 export const ORDERS_SCOPE = "orders:read";
+export const ORDERS_WRITE_SCOPE = "orders:write";
 
 const PRODUCT_KINDS = ["Trail tent", "Camp stove", "Rain jacket", "Hiking boots", "Sleeping bag", "Head lamp"];
 
@@ -42,8 +45,9 @@ function isObject(value: unknown): value is Json {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function createShopApi(context: { knobs: MockKnobs; hosts: MockHosts }) {
+export function createShopApi(context: { knobs: MockKnobs; hosts: MockHosts; challengeHeader: (scope: string) => string }) {
   const { knobs, hosts } = context;
+  const notes = new Map<string, string>();
   const cart: Array<{ sku: string; quantity: number }> = [];
   const byIdempotencyKey = new Map<string, MockResponse>();
   let droppedGet = false;
@@ -70,7 +74,30 @@ export function createShopApi(context: { knobs: MockKnobs; hosts: MockHosts }) {
     return response;
   }
 
-  function handle(inbound: Inbound): MockResponse {
+  function needsScope(access: MockAccess | null, scope: string): MockResponse | undefined {
+    if (access === null) return json(401, { error: "unauthorized" }, { "www-authenticate": context.challengeHeader(scope) });
+    if (grantsScope(access, scope)) return undefined;
+    const scheme = knobs.dpop === "off" ? "Bearer" : "DPoP";
+    return json(403, { error: "insufficient_scope" }, { "www-authenticate": `${scheme} error="insufficient_scope", scope="${scope}"` });
+  }
+
+  function addNote(inbound: Inbound, access: MockAccess, orderId: string): MockResponse {
+    const order = MOCK_ORDERS[access.account].find((entry) => entry.id === orderId);
+    if (!order) return json(404, { error: "not_found" });
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(inbound.body ?? "");
+    }
+    catch {
+      return json(400, { error: "invalid_request" });
+    }
+    const note = isObject(parsed) && typeof parsed.note === "string" ? parsed.note : undefined;
+    if (note === undefined) return json(400, { error: "invalid_request" });
+    notes.set(order.id, note);
+    return json(200, { order: { ...order, note } });
+  }
+
+  function handle(inbound: Inbound, access: MockAccess | null = null): MockResponse {
     const { method, url } = inbound;
     const path = url.pathname.slice(SHOP_PATH.length);
     if (method === "GET" && knobs.dropGetOnce && !droppedGet) {
@@ -91,10 +118,18 @@ export function createShopApi(context: { knobs: MockKnobs; hosts: MockHosts }) {
     }
     if (method === "POST" && path === "/cart/items") return addToCart(inbound);
     if (method === "GET" && path === "/orders") {
-      if (knobs.scopeChallenge) {
+      if (knobs.scopeChallenge && access === null) {
         return json(403, { error: "insufficient_scope" }, { "www-authenticate": `Bearer error="insufficient_scope", scope="${ORDERS_SCOPE}"` });
       }
-      return json(401, { error: "unauthorized" }, { "www-authenticate": `Bearer scope="${ORDERS_SCOPE}"` });
+      const refused = needsScope(access, ORDERS_SCOPE);
+      if (refused) return refused;
+      return json(200, { account: access!.account, orders: MOCK_ORDERS[access!.account].map((order) => ({ ...order, note: notes.get(order.id) ?? null })) });
+    }
+    const noteFor = /^\/orders\/([^/]+)\/note$/.exec(path)?.[1];
+    if (method === "POST" && noteFor !== undefined) {
+      const refused = needsScope(access, ORDERS_WRITE_SCOPE);
+      if (refused) return refused;
+      return addNote(inbound, access!, decodeURIComponent(noteFor));
     }
     if (method === "GET" && path === "/deals") return json(200, { deals: [] });
     if (method === "GET" && path === "/codes") return json(200, { valid: false });

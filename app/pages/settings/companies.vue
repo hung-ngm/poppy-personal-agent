@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import type { PoppyCompanyRow } from "#shared/types/poppy";
+import type { PoppyAccountRow, PoppyCompanyRow } from "#shared/types/poppy";
 import { agent } from "~~/shared/agent";
 
-const { data, pending, error, refresh, forget, forgetting } = usePoppyCompanies();
+const { data, pending, error, refresh, forget, forgetting, signOut, signingOut } = usePoppyCompanies();
 const toast = useToast();
 
 const confirming = ref<PoppyCompanyRow | null>(null);
@@ -24,12 +24,45 @@ async function confirmForget() {
   const row = confirming.value;
   if (!row) return;
   try {
-    await forget(row.id);
+    const outcome = await forget(row.id);
     showForgetModal.value = false;
-    toast.add({ title: `${row.domain} forgotten`, color: "success", icon: "i-lucide-check-circle" });
+    if (outcome.signOutConfirmed) {
+      toast.add({ title: `${row.domain} forgotten`, color: "success", icon: "i-lucide-check-circle" });
+    }
+    else {
+      toast.add({
+        title: `${row.domain} forgotten`,
+        description: `${row.domain} did not confirm the sign-out. You can also remove ${agent.name} in your account settings at ${row.domain}.`,
+        color: "warning",
+        duration: 0,
+      });
+    }
   }
   catch (cause) {
     toast.add({ title: `Could not forget ${row.domain}`, description: getFetchErrorMessage(cause), color: "error" });
+  }
+}
+
+const scopesOf = (account: PoppyAccountRow) => (account.scopes.length > 0 ? account.scopes.join(", ") : "No access");
+
+function accountStatus(account: PoppyAccountRow, row: PoppyCompanyRow) {
+  if (account.status === "signed_in") return "Signed in";
+  if (account.signOutUnconfirmed) return `Sign-out not confirmed by ${row.domain}`;
+  return account.signedOutBy === "company" ? `Signed out by ${row.domain}` : "Signed out";
+}
+
+async function signOutOf(account: PoppyAccountRow, row: PoppyCompanyRow) {
+  try {
+    const outcome = await signOut(account.id);
+    if (outcome.confirmed) {
+      toast.add({ title: `Signed out of ${account.name} at ${row.domain}`, color: "success", icon: "i-lucide-check-circle" });
+    }
+    else {
+      toast.add({ title: `Signed out of ${account.name}`, description: `${row.domain} did not confirm the sign-out yet. Try again later.`, color: "warning" });
+    }
+  }
+  catch (cause) {
+    toast.add({ title: `Could not sign out of ${account.name}`, description: getFetchErrorMessage(cause), color: "error" });
   }
 }
 </script>
@@ -92,36 +125,67 @@ async function confirmForget() {
               <div
                 v-for="row in added"
                 :key="row.id"
-                class="flex items-center gap-3 px-4 py-3"
+                class="px-4 py-3"
               >
-                <div class="flex size-8 shrink-0 items-center justify-center rounded-md border border-default bg-elevated">
-                  <UIcon
-                    name="i-lucide-building-2"
-                    class="size-4 text-toned"
-                  />
+                <div class="flex items-center gap-3">
+                  <div class="flex size-8 shrink-0 items-center justify-center rounded-md border border-default bg-elevated">
+                    <UIcon
+                      name="i-lucide-building-2"
+                      class="size-4 text-toned"
+                    />
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <h2 class="truncate font-mono text-sm text-highlighted">
+                      {{ row.domain }}
+                    </h2>
+                    <p class="truncate text-xs text-muted">
+                      <span v-if="row.name">Calls itself {{ row.name }}</span>
+                      <span
+                        v-if="row.name && row.addedAt"
+                        class="text-dimmed"
+                      > · </span>
+                      {{ addedOn(row) }}
+                    </p>
+                  </div>
+                  <UButton
+                    color="neutral"
+                    variant="ghost"
+                    size="xs"
+                    :loading="forgetting === row.id"
+                    @click="askToForget(row)"
+                  >
+                    Forget
+                  </UButton>
                 </div>
-                <div class="min-w-0 flex-1">
-                  <h2 class="truncate font-mono text-sm text-highlighted">
-                    {{ row.domain }}
-                  </h2>
-                  <p class="truncate text-xs text-muted">
-                    <span v-if="row.name">Calls itself {{ row.name }}</span>
-                    <span
-                      v-if="row.name && row.addedAt"
-                      class="text-dimmed"
-                    > · </span>
-                    {{ addedOn(row) }}
-                  </p>
-                </div>
-                <UButton
-                  color="neutral"
-                  variant="ghost"
-                  size="xs"
-                  :loading="forgetting === row.id"
-                  @click="askToForget(row)"
+                <ul
+                  v-if="row.accounts.length > 0"
+                  class="mt-3 space-y-2 pl-11"
                 >
-                  Forget
-                </UButton>
+                  <li
+                    v-for="account in row.accounts"
+                    :key="account.id"
+                    class="flex items-center gap-3"
+                  >
+                    <div class="min-w-0 flex-1">
+                      <p class="truncate text-sm text-highlighted">
+                        {{ account.name }}
+                      </p>
+                      <p class="truncate text-xs text-muted">
+                        {{ accountStatus(account, row) }} · {{ scopesOf(account) }}
+                      </p>
+                    </div>
+                    <UButton
+                      v-if="account.status === 'signed_in' || account.signOutUnconfirmed"
+                      color="neutral"
+                      variant="ghost"
+                      size="xs"
+                      :loading="signingOut === account.id"
+                      @click="signOutOf(account, row)"
+                    >
+                      {{ account.status === 'signed_in' ? 'Sign out' : 'Try again' }}
+                    </UButton>
+                  </li>
+                </ul>
               </div>
             </template>
 

@@ -87,7 +87,7 @@ const identityOrigin = values["identity-origin"].replace(/\/+$/, "");
 const mock = createMockCompany({
   origin: `http://localhost:${port}`,
   resolveAgent: agentResolver(identityOrigin),
-  knobs: { ...parseKnobs(values.knobs), ...profileKnob(values.profile) },
+  knobs: { issuer: true, ...parseKnobs(values.knobs), ...profileKnob(values.profile) },
 });
 const server = await serveMockCompany(withRequestLog(mock), { port });
 console.log(`listening on ${server.origin}`);

@@ -2,6 +2,7 @@ import type { ToolContext } from "eve/tools";
 import { CONNECT_USER_ISSUER } from "../../shared/connect.js";
 import type {
   CompanyText,
+  PoppyAccountSummary,
   PoppyAct,
   PoppyApiCallData,
   PoppyApiCallInput,
@@ -14,7 +15,9 @@ import type {
   PoppyMessageRequest,
   PoppyMessageStep,
   PoppyProposeResponse,
+  PoppyInternalAnswer,
   PoppyReadRequest,
+  PoppySignInState,
   PoppyToolResult,
   PoppyWaitState,
   PoppyWakePrompt,
@@ -71,7 +74,7 @@ async function postInternal(route: "message" | "read" | "commit", body: PoppyMes
   throw new Error(`The Poppy internal API answered ${response.status}`);
 }
 
-type PoppyError = Extract<PoppyToolResult<never>, { status: "error" }>;
+export type PoppyError = Extract<PoppyToolResult<never>, { status: "error" }>;
 
 export function notLinkedResult(): PoppyError {
   return { status: "error", code: "not_linked", message: "Link your account in Settings to use Poppy." };
@@ -125,11 +128,25 @@ export async function searchPoppyApi(scope: PoppyCallScope, input: PoppyApiSearc
   }, API_SEARCH_TIMEOUT_MS));
 }
 
-export async function callPoppyApi(scope: PoppyCallScope, input: PoppyApiCallInput): Promise<PoppyToolResult<PoppyApiCallData>> {
-  return resultOf<PoppyToolResult<PoppyApiCallData>>(() => companiesRoute("api/call", {
+export async function callPoppyApi(scope: PoppyCallScope, input: PoppyApiCallInput): Promise<PoppyInternalAnswer<PoppyApiCallData>> {
+  return resultOf<PoppyInternalAnswer<PoppyApiCallData>>(() => companiesRoute("api/call", {
     method: "POST",
     body: JSON.stringify({ ...scope, ...input }),
   }, API_CALL_TIMEOUT_MS), CALL_UNREACHABLE_MESSAGE, CALL_UNREACHABLE_MESSAGE);
+}
+
+export type PoppySignInInput = { company: string; scopes: string[]; account?: string; userAskedAgain?: boolean };
+
+export async function requestPoppySignIn(scope: PoppyCallScope, input: PoppySignInInput): Promise<PoppyInternalAnswer<PoppyAccountSummary>> {
+  return resultOf<PoppyInternalAnswer<PoppyAccountSummary>>(() => companiesRoute("sign-ins", {
+    method: "POST",
+    body: JSON.stringify({ ...scope, ...input }),
+  }));
+}
+
+export async function readPoppySignIn(userId: string, signInId: string): Promise<PoppySignInState | PoppyError> {
+  const query = new URLSearchParams({ userId }).toString();
+  return resultOf<PoppySignInState>(() => companiesRoute(`sign-ins/${encodeURIComponent(signInId)}?${query}`));
 }
 
 export async function readPoppyWait(userId: string, act: PoppyAct, id: string): Promise<PoppyWaitState | undefined> {

@@ -1,6 +1,8 @@
 import { TransportFailure } from "../../../server/utils/poppy/fetch.ts";
 import type { LookupAll, Transport, TransportInit } from "../../../server/utils/poppy/fetch.ts";
 import { apiDocumentResponse, createShopApi, isShopRequest, RATE_LIMIT_ONCE_S } from "./api.ts";
+import { mountAuthorizationServer, TOKEN_PREFIXES } from "./authorization-server.ts";
+import type { MockAuthControl, MockAuthServer } from "./authorization-server.ts";
 import { createConversations } from "./conversations.ts";
 import type { MockAgentScript, MockConversation } from "./conversations.ts";
 import { DEFAULT_ORIGIN, discoveryResponse, json, mockHosts, OTHER_COMPANY_HOSTS, poppyDocument } from "./discovery.ts";
@@ -40,12 +42,15 @@ export type MockCompany = {
   conversations: ReadonlyMap<string, MockConversation>;
   identifier(): string;
   resolveAgent: ResolveAgent;
+  clock: MockClock;
+  auth: MockAuthControl;
   serve(options: { port: number }): Promise<{ origin: string; close(): Promise<void> }>;
 };
 
 export const INTERNAL_ADDRESS = "10.0.0.5";
 const TEST_NET_PREFIX = "203.0.113.";
 const JWT_IN_TEXT = /eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/;
+const TOKEN_IN_TEXT = new RegExp(`${TOKEN_PREFIXES.access}|${TOKEN_PREFIXES.refresh}`);
 const REDIRECTED_EVENTS_PATH = "/poppy/moved/events";
 
 const realClock: MockClock = {
@@ -112,7 +117,8 @@ export function createMockCompany(options: {
   };
 
   const sessions = createSessionVerifier({ knobs, now: clock.now, resolveAgent: options.resolveAgent, identifier, listedExtensions, violate });
-  const shop = createShopApi({ knobs, hosts });
+  const challengeHeader = (scope: string) => auth.challengeHeader(scope);
+  const shop = createShopApi({ knobs, hosts, challengeHeader });
   const conversations = createConversations({ knobs, now: clock.now, sleep: clock.sleep, endpoint: hosts.conversationEndpoint, agent, violate });
 
   const isSessionDestination = (url: URL) => {
@@ -126,7 +132,8 @@ export function createMockCompany(options: {
 
   function checkUrlForSecrets(inbound: Inbound) {
     const values = [...inbound.url.searchParams.values()];
-    const leaked = JWT_IN_TEXT.test(decodeURIComponent(inbound.url.search))
+    const search = decodeURIComponent(inbound.url.search);
+    const leaked = JWT_IN_TEXT.test(search) || TOKEN_IN_TEXT.test(search)
       || values.some((value) => conversations.seenRequestIds.has(value));
     if (leaked) violate("secret.in_url", inbound.index, `${inbound.url.pathname} carries a secret in its query`);
   }
@@ -134,6 +141,8 @@ export function createMockCompany(options: {
   async function respond(inbound: Inbound): Promise<MockResponse> {
     const { url, headers } = inbound;
     checkUrlForSecrets(inbound);
+    const oauth = auth.handle(inbound);
+    if (oauth) return oauth;
     const discovery = discoveryResponse(knobs, hosts, url);
     if (discovery) {
       const poppyHeaders = Object.keys(headers).filter((name) => name.startsWith("poppy-"));
@@ -180,13 +189,21 @@ export function createMockCompany(options: {
 
     const verified = await sessions.verify(inbound);
     if (!verified.ok) return verified.response;
+    const checked = await auth.checkAccess(inbound);
+    if (!checked.ok) return checked.response;
+    if (headers.authorization !== undefined && !auth.sessionCarriesAth(inbound)) {
+      violate("session.ath", inbound.index, "the Session JWT lacks the access token's ath");
+      return json(401, { error: "invalid_session" });
+    }
+    const ended = auth.sessionAccount(inbound, verified.session.sid, checked.access);
+    if (ended) return ended;
     if (knobs.redirectFromEndpoint && inbound.method === "GET" && url.pathname.endsWith("/events")) {
       const location = `${hosts.scheme}//${hosts.cdn}${REDIRECTED_EVENTS_PATH}`;
       redirectTargets.add(location);
       return { kind: "answer", status: 307, headers: { location }, body: "" };
     }
-    if (isShopRequest(hosts, url)) return shop.handle(inbound);
-    return conversations.handle(inbound, verified.session);
+    if (isShopRequest(hosts, url)) return shop.handle(inbound, checked.access);
+    return conversations.handle(inbound, verified.session, checked.access);
   }
 
   const transport: Transport = async (url, init) => {
@@ -223,8 +240,13 @@ export function createMockCompany(options: {
     conversations: conversations.conversations,
     identifier,
     resolveAgent: options.resolveAgent,
+    clock,
+    get auth(): MockAuthControl {
+      return auth;
+    },
     serve: (serveOptions) => serveMockCompany(mock, serveOptions),
   };
+  const auth: MockAuthServer = mountAuthorizationServer(mock, knobs);
   return mock;
 }
 

@@ -246,7 +246,7 @@ describe("listing Companies", () => {
     if (result.status !== "ok") throw new Error("expected ok");
     expect(result.company).toBeNull();
     expect(result.data).toEqual({
-      added: [{ domain: "mock.test", addedAt: added!.decidedAt!.toISOString(), offers: { agent: true, apis: ["openapi", "mcp"], web: false } }],
+      added: [{ domain: "mock.test", addedAt: added!.decidedAt!.toISOString(), offers: { agent: true, apis: ["openapi", "mcp"], web: false }, accounts: [] }],
       waiting: [{ act: "add", domain: "other.test", url: waiting.url }],
       allowed: ["www.mock.test", "api.mock.test", "cdn.mock.test", "auth.mock.test", "other.test", "internal.test"],
     });

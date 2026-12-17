@@ -1,3 +1,15 @@
+import type { MockBreak } from "./breaks.ts";
+
+export type MockAuthOptions = {
+  par: "off" | "optional" | "required";
+  dpop: "off" | "on" | "nonce";
+  rotateRefreshTokens: boolean;
+  reuseDetection: boolean;
+  accessTokenTtlSeconds: number;
+  tokenDelayMs: number;
+  breaks: MockBreak[];
+};
+
 export type MockVersions = { protocol_version: string; supported_versions?: Record<string, string> };
 
 export type OnceOrAlways = "once" | "always";
@@ -8,7 +20,7 @@ export type MockProfile = {
   apis?: { type: string; url: string; description: string }[];
 };
 
-export type MockKnobs = {
+export type MockKnobs = MockAuthOptions & {
   redirectApexToWww: boolean;
   redirectToUpload: boolean;
   redirectToHttp: boolean;
@@ -50,6 +62,10 @@ export type MockKnobs = {
   scopeChallenge: boolean;
   signedUrl: boolean;
   productServer: string | null;
+  revokeDown: boolean;
+  tokenDown: boolean;
+  authDisabled: boolean;
+  authorizationCodeGrant: boolean;
 };
 
 export const DEFAULT_KNOBS: MockKnobs = {
@@ -94,4 +110,15 @@ export const DEFAULT_KNOBS: MockKnobs = {
   scopeChallenge: false,
   signedUrl: false,
   productServer: null,
+  revokeDown: false,
+  tokenDown: false,
+  authDisabled: false,
+  authorizationCodeGrant: true,
+  par: "optional",
+  dpop: "on",
+  rotateRefreshTokens: false,
+  reuseDetection: false,
+  accessTokenTtlSeconds: 3_600,
+  tokenDelayMs: 0,
+  breaks: [],
 };
