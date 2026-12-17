@@ -111,6 +111,8 @@ export function poppyDocument(knobs: MockKnobs, hosts: MockHosts, servedHost: st
     extensions: {
       "example.com/gift-wrap": [{ version: "1", endpoint: `${hosts.scheme}//${hosts.api}/gift-wrap` }],
       ...(knobs.operations ? { operations: [{ version: "3" }] } : {}),
+      ...(knobs.links ? { links: [{ version: "1" }] } : {}),
+      ...(knobs.disclosures ? { disclosures: [{ version: "1" }] } : {}),
     },
     unknown_field: { ignored: true },
   };

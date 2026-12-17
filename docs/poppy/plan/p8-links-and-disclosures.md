@@ -84,7 +84,7 @@ Sources use short names. LNK is `repos/personal-agent-protocol/content/versions/
    ];
    ```
 
-   For a Company that lists all three, the value becomes `"operations";v="3", "links";v="1", "disclosures";v="1"`, the order of SPEC:416. P3's `ensureSession` moves new work at each Company to a new Session with the new value (R16). A conversation started before the deploy may then answer `version_mismatch`, and P3 tells the model to start a new conversation, which R17 allows.
+   For a Company that lists all three, the value becomes `"operations";v="3", "links";v="1", "disclosures";v="1"`, the order of SPEC:416. P3's `ensureSession` moves new work at each Company to a new Session with the new value (R16). A conversation started before the deploy keeps the value it started in, so its next request stops with `extensions_changed` before anything is sent, and the model is told to start a new conversation, which R17 allows.
 
 2. Create `server/utils/poppy/message-extensions.ts` with the types and the reader.
 
@@ -136,7 +136,7 @@ Sources use short names. LNK is `repos/personal-agent-protocol/content/versions/
    - All links become one `CompanyText` item. Its first line is "Links in this message, each as title, then the domain it goes to". Each following line is the link's number, its title or "(no title)", the domain in parentheses, and the `href`. A link with `queryRemoved` adds "(link parameters removed)". A link with `show_marked` adds "(not on {company domain})".
    - The `CompanyText` items are the fence. They are built with P3's `toCompanyText`, so the README's rules apply, and the result stays within `COMPANY_TEXT_LIMIT`.
 
-4. Edit `conversations.ts` (P3). For each Company message it returns, call `readMessageExtensions` with the Session's declared list and the Company's domain. The declared list is each `SUPPORTED_EXTENSIONS` entry whose `serializeExtensionsHeader([entry])` appears in the Session's `poppyExtensions`. Put the items into the `poppy_message` result in this order. First the disclosure items, then the message text P3 already returns, then the links item. `budgetCompanyText` is P3's owner-written piece, so P8 does not rely on how it cuts. P8 subtracts the length of the disclosure items from the text budget and passes only the message and links items to `budgetCompanyText`, so disclosures survive whole unless they alone exceed `COMPANY_TEXT_LIMIT`.
+4. Edit `conversations.ts` (P3). For each Company message it returns, call `readMessageExtensions` with the Session's declared list and the Company's domain. The declared list is each `SUPPORTED_EXTENSIONS` entry whose `serializeExtensionsHeader([entry])` appears in the conversation's `poppyExtensions`. Every conversation request passes that value as `extensions`, so a read is always parsed with the value it was sent under. When the live Session's value differs, including after a `session_ended` restart, the engine answers `stopped: extensions_changed` and sends nothing (R14, R16, R17). Put the items into the `poppy_message` result in this order. First the disclosure items, then the message text P3 already returns, then the links item. `budgetCompanyText` is P3's owner-written piece, so P8 does not rely on how it cuts. P8 subtracts the length of the disclosure items from the text budget and cuts the message and links items to fair shares of what is left, keeping the shorter items whole and marking each cut item `truncated`, so the links item is never dropped, and disclosures survive whole unless they alone exceed `COMPANY_TEXT_LIMIT`. When they do, P8 cuts every item of that message to a fair share of the budget in the same way, so no disclosure is dropped.
 
 5. In `agent/tools/poppy_message.ts`, add three lines to the description.
 
@@ -208,23 +208,23 @@ The tests constrain the body without choosing for the owner.
 
 ### Unit
 
-- [ ] `test/poppy/message-extensions.test.ts`. Valid links and disclosures parse. Each rule in step 2 holds, one test per rule. Undeclared content and user-role messages are ignored. A malformed item is dropped and counted while its siblings survive. Disclosures come first and survive a cap that cuts the message text. The two constraints on `linkDisplay` hold.
-- [ ] `test/poppy/links-disclosures-mock.test.ts`. Against the Mock Company over HTTP, every break case gives the engine column of the table in step 6. With all three listed, the ledger's `Poppy-Extensions` value is `"operations";v="3", "links";v="1", "disclosures";v="1"`. With the knob `disclosures: false`, a new Session declares only `"operations";v="3", "links";v="1"`, and the Mock Company's reply carries the notice in `text`. The Session started before the change ends with reason `extensions_changed`, keeps its old value on its row, and gets no new request.
-- [ ] `test/poppy/message-extensions.test.ts`, injection case. A faux model given the `disclosure_injection` result calls no tool, and no Operation row changes.
+- [x] `test/poppy/message-extensions.test.ts`. Valid links and disclosures parse. Each rule in step 2 holds, one test per rule. Undeclared content and user-role messages are ignored. A malformed item is dropped and counted while its siblings survive. Disclosures come first and survive a cap that cuts the message text. The two constraints on `linkDisplay` hold.
+- [x] `test/poppy/links-disclosures-mock.test.ts`. Against the Mock Company over HTTP, every break case gives the engine column of the table in step 6. With all three listed, the ledger's `Poppy-Extensions` value is `"operations";v="3", "links";v="1", "disclosures";v="1"`. With the knob `disclosures: false`, a new Session declares only `"operations";v="3", "links";v="1"`, and the Mock Company's reply carries the notice in `text`. The Session started before the change ends with reason `extensions_changed`, keeps its old value on its row, and gets no new request.
+- [x] `test/poppy/message-extensions.test.ts`, injection case. A faux model given the `disclosure_injection` result calls no tool, and no Operation row changes.
 
 ### Live
 
 Preconditions. `pnpm dev` and `pnpm poppy:mock` run with the setup in the README section "Local development", so `$MOCK` is `http://localhost:4010` and `localhost:4010` is the loopback entry of the Company allowlist. App user A has added the Mock Company. Each box starts a new conversation in web chat as A.
 
-- [ ] **L1. Disclosure.** Send "Ask Mock Company whether the trail bar has allergens." **Pass.** The Eve agent's reply contains "Contains peanuts. Made in a facility that also processes tree nuts." word for word on its own lines. The `poppy_message` tool card shows a `companyText` item that starts with "Disclosure from Mock Company".
-- [ ] **L2. Links.** Send "Ask Mock Company for the tracking link for order ord_1." **Pass.** The reply shows "Tracking for order ord_1" with the Mock Company's domain beside it. The tool card's links item holds no `?`.
-- [ ] **L3. Negotiation.** After L1, run `curl -s $MOCK/__mock/ledger | jq -r '.requests[-1].extensions'`. **Pass.** It prints `"operations";v="3", "links";v="1", "disclosures";v="1"`.
+- [x] **L1. Disclosure.** Send "Ask Mock Company whether the trail bar has allergens." **Pass.** The Eve agent's reply contains "Contains peanuts. Made in a facility that also processes tree nuts." word for word on its own lines. The `poppy_message` tool card shows a `companyText` item that starts with "Disclosure from Mock Company".
+- [x] **L2. Links.** Send "Ask Mock Company for the tracking link for order ord_1." **Pass.** The reply shows "Tracking for order ord_1" with the Mock Company's domain beside it. The tool card's links item holds no `?`.
+- [x] **L3. Negotiation.** After L1, run `curl -s $MOCK/__mock/ledger | jq -r '.requests[-1].extensions'`. **Pass.** It prints `"operations";v="3", "links";v="1", "disclosures";v="1"`.
 
 ### Perf
 
 The number is a guess until the first run records a baseline.
 
-- [ ] **Reading and fencing one message.** Probe `pnpm exec vitest bench test/poppy/message-extensions.bench.ts`, case `read-and-fence`. `readMessageExtensions` plus both builders for a message with 30 links and 20 disclosures of 300 characters each. Fails when p95 exceeds 1 ms.
+- [x] **Reading and fencing one message.** Probe `pnpm exec vitest bench test/poppy/message-extensions.bench.ts`, case `read-and-fence`. `readMessageExtensions` plus both builders for a message with 30 links and 20 disclosures of 300 characters each. Fails when p95 exceeds 1 ms. First run (baseline): p95 0.069 ms.
 
 ### Production
 

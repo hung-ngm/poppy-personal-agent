@@ -66,9 +66,17 @@ describe("declared extensions", () => {
     expect(declaredExtensionsFor(undefined, OPERATIONS)).toEqual([]);
   });
 
-  it("declares operations version 3 with the P7 list and nothing else", () => {
+  it("declares operations version 3 with the P7 list", () => {
     expect(declaredExtensionsFor({ operations: [{ version: "3" }] })).toEqual([{ name: "operations", version: "3" }]);
-    expect(declaredExtensionsFor({ operations: [{ version: "2" }], links: [{ version: "1" }] })).toEqual([]);
+    expect(declaredExtensionsFor({ operations: [{ version: "2" }] })).toEqual([]);
+  });
+
+  it("declares links and disclosures version 1 after operations, and only those the Company lists", () => {
+    const all = { disclosures: [{ version: "1" }], links: [{ version: "1" }], operations: [{ version: "3" }] };
+    expect(serializeExtensionsHeader(declaredExtensionsFor(all))).toBe("\"operations\";v=\"3\", \"links\";v=\"1\", \"disclosures\";v=\"1\"");
+    expect(declaredExtensionsFor({ links: [{ version: "1" }] })).toEqual([{ name: "links", version: "1" }]);
+    expect(declaredExtensionsFor({ disclosures: [{ version: "1" }], links: [{ version: "2" }] })).toEqual([{ name: "disclosures", version: "1" }]);
+    expect(declaredExtensionsFor({ links: [{ version: "2" }], disclosures: [{}], "example.com/links": [{ version: "1" }] })).toEqual([]);
   });
 
   it("serializes the header as RFC 9651 Strings with a v parameter", () => {

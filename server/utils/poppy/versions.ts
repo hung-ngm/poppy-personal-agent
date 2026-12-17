@@ -3,7 +3,9 @@ export type ImplementedVersion = (typeof IMPLEMENTED_VERSIONS)[number];
 
 export type DeclaredExtension = { name: string; version: string };
 export const OPERATIONS_EXTENSION: DeclaredExtension = { name: "operations", version: "3" };
-export const SUPPORTED_EXTENSIONS: readonly DeclaredExtension[] = [OPERATIONS_EXTENSION];
+export const LINKS_EXTENSION: DeclaredExtension = { name: "links", version: "1" };
+export const DISCLOSURES_EXTENSION: DeclaredExtension = { name: "disclosures", version: "1" };
+export const SUPPORTED_EXTENSIONS: readonly DeclaredExtension[] = [OPERATIONS_EXTENSION, LINKS_EXTENSION, DISCLOSURES_EXTENSION];
 
 export type VersionChoice = { documentVersion: string; documentUrl: string | null; send: ImplementedVersion };
 

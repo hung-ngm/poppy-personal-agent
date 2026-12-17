@@ -15,7 +15,7 @@ export type Inbound = {
 
 export type ResolveAgent = (clientId: string) => Promise<{ metadata: unknown; jwks: unknown }>;
 
-export type VerifiedSession = { clientId: string; sid: string; sub: string; version: string };
+export type VerifiedSession = { clientId: string; sid: string; sub: string; version: string; extensions: string };
 
 export type SessionCheck = { ok: true; session: VerifiedSession } | { ok: false; response: MockResponse };
 
@@ -214,7 +214,7 @@ export function createSessionVerifier(context: SessionContext) {
       refuse(null, "sessionEnded knob", "session_ended");
     }
     if (!known) sessions.set(sid, { sub, version: version!, extensions, ended: false });
-    return { clientId, sid, sub, version: version! };
+    return { clientId, sid, sub, version: version!, extensions };
   }
 
   return {

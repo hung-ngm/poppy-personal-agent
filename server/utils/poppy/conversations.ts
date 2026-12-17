@@ -2,7 +2,7 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { poppyConversations } from "../../db/schema/poppy";
 import type { AddedCompanyRow, CompanyRow, ConversationRow, LastRequest } from "../../db/schema/poppy";
 import type { CompanyText, PoppyCallScope } from "../../../shared/types/poppy";
-import { budgetCompanyText, COMPANY_TEXT_LIMIT, messageText, toCompanyText } from "./company-text";
+import { COMPANY_TEXT_LIMIT, messageText, toCompanyText } from "./company-text";
 import type { CompanyMessage } from "./company-text";
 import type { PoppyDeps } from "./deps";
 import { challengeScope, parseChallenges } from "./challenges";
@@ -10,8 +10,11 @@ import { ACCOUNT_NOT_THE_CALLERS, companyErrorCode, companyRequest } from "./eng
 import type { CompanyAnswer, CompanyUrl, SessionTarget, WireStep } from "./engine";
 import { parseJsonStrict } from "./fetch";
 import { newLocalId, PROTOCOL_ID, requestIdFor } from "./ids";
+import { disclosureCompanyText, linksCompanyText, readMessageExtensions } from "./message-extensions";
+import type { CompanyLabel } from "./message-extensions";
 import { ensureSession } from "./sessions";
-import { declaredExtensionsFor, implementedFor, OPERATIONS_EXTENSION } from "./versions";
+import { declaredExtensionsFor, implementedFor, OPERATIONS_EXTENSION, serializeExtensionsHeader, SUPPORTED_EXTENSIONS } from "./versions";
+import type { DeclaredExtension } from "./versions";
 
 export type ConversationCall = PoppyCallScope & { added: AddedCompanyRow; company: CompanyRow; accountId?: string | null };
 
@@ -59,7 +62,7 @@ export const CONVERSATION_ERRORS = {
   version_unsupported: "The Company no longer supports the protocol version in use.",
   rate_limited: "The Company asked to wait before the next request.",
   too_large: "The Company's answer was too large.",
-  extensions_changed: "The Company's Poppy extensions changed during the Session.",
+  extensions_changed: "The Company's Poppy extensions changed since this conversation started, so nothing was sent. Start a new conversation.",
 } as const;
 
 export type ConversationErrorCode = keyof typeof CONVERSATION_ERRORS;
@@ -205,7 +208,12 @@ function readQuery(cursor: string | null, waitSeconds: number): Record<string, s
   return { ...(cursor === null ? {} : { cursor }), wait: String(Math.max(0, Math.floor(waitSeconds))) };
 }
 
-function request(deps: PoppyDeps, call: ConversationCall, input: { step: WireStep; url: CompanyUrl; body?: string; holdSeconds?: number }) {
+function request(
+  deps: PoppyDeps,
+  call: ConversationCall,
+  conversation: ConversationRow,
+  input: { step: WireStep; url: CompanyUrl; body?: string; holdSeconds?: number },
+) {
   return companyRequest(deps, {
     step: input.step,
     method: input.body === undefined ? "GET" : "POST",
@@ -217,6 +225,7 @@ function request(deps: PoppyDeps, call: ConversationCall, input: { step: WireSte
     company: call.added.requestedDomain,
     userId: call.userId,
     target: targetFor(call),
+    extensions: conversation.poppyExtensions,
     ...(call.accountId ? { auth: { kind: "account" as const, accountId: call.accountId } } : {}),
   });
 }
@@ -262,7 +271,7 @@ async function readPages(
   while (pages.length < MAX_PAGES && (pages.length === 0 || pages.at(-1)!.hasMore)) {
     const cursor = pages.at(-1)?.cursor ?? startCursor;
     const started = deps.now();
-    const answer = await request(deps, call, {
+    const answer = await request(deps, call, conversation, {
       step: "conversation_events",
       url: conversationUrl(conversation, "/{conversation}/events", readQuery(cursor, pages.length === 0 ? holdSeconds : 0)),
       holdSeconds: pages.length === 0 ? holdSeconds : 0,
@@ -283,8 +292,22 @@ async function readPages(
 }
 
 type EventEntry = {
-  id: string; known: boolean; text: CompanyText | null; signIn: boolean; signInScopes: string[] | null; direct: boolean; operation: boolean;
+  id: string;
+  known: boolean;
+  disclosures: CompanyText[];
+  texts: CompanyText[];
+  signIn: boolean;
+  signInScopes: string[] | null;
+  direct: boolean;
+  operation: boolean;
 };
+
+const textLength = (items: readonly CompanyText[]) => items.reduce((sum, item) => sum + item.text.length, 0);
+
+export function declaredInSession(poppyExtensions: string): DeclaredExtension[] {
+  const members = poppyExtensions.split(", ");
+  return SUPPORTED_EXTENSIONS.filter((entry) => members.includes(serializeExtensionsHeader([entry])));
+}
 
 function declaresOperations(company: CompanyRow): boolean {
   return declaredExtensionsFor(company.document.extensions).some(({ name }) => name === OPERATIONS_EXTENSION.name);
@@ -295,22 +318,29 @@ function carriesOperation(message: JsonObject): boolean {
   return isObject(extensions) && isObject(extensions.operations) && isObject(extensions.operations.operation);
 }
 
-function entriesFor(call: ConversationCall, conversation: ConversationRow, pages: readonly ReadPage[]): EventEntry[] {
+function entriesFor(deps: PoppyDeps, call: ConversationCall, conversation: ConversationRow, pages: readonly ReadPage[]): EventEntry[] {
   const known = new Set(conversation.handledEventIds);
   const sent = new Set(conversation.sentRequestIds);
   const company = call.added.requestedDomain;
+  const label: CompanyLabel = { name: call.company.name, domain: company };
+  const declared = declaredInSession(conversation.poppyExtensions);
   const operations = declaresOperations(call.company);
   const entries: EventEntry[] = [];
   for (const event of pages.flatMap((page) => page.events)) {
     if (!isObject(event)) continue;
     const id = protocolId(event.id);
     if (id === null) continue;
-    const entry: EventEntry = { id, known: known.has(id), text: null, signIn: false, signInScopes: null, direct: false, operation: false };
+    const entry: EventEntry = {
+      id, known: known.has(id), disclosures: [], texts: [], signIn: false, signInScopes: null, direct: false, operation: false,
+    };
     known.add(id);
     entries.push(entry);
     if (entry.known) continue;
     if (event.type === "message" && isObject(event.message) && !sent.has(String(event.message.id))) {
-      entry.text = toCompanyText(company, messageText(event.message as CompanyMessage));
+      const extensions = readMessageExtensions(event.message, declared, company, deps.config.loopbackEntry);
+      const links = linksCompanyText(label, extensions.links);
+      entry.disclosures = disclosureCompanyText(label, extensions.disclosures);
+      entry.texts = [toCompanyText(company, messageText(event.message as CompanyMessage)), ...(links === null ? [] : [links])];
       entry.operation = operations && carriesOperation(event.message);
     }
     if (event.type === "authorization") {
@@ -320,10 +350,47 @@ function entriesFor(call: ConversationCall, conversation: ConversationRow, pages
     if (event.type === "user_requested") {
       entry.direct = true;
       const reason = typeof event.reason === "string" ? event.reason : "";
-      entry.text = toCompanyText(company, `Company request to talk with the User directly: ${reason}`);
+      entry.texts = [toCompanyText(company, `Company request to talk with the User directly: ${reason}`)];
     }
   }
   return entries;
+}
+
+function cutToFairShares(items: readonly CompanyText[], limit: number): CompanyText[] {
+  const shortestFirst = [...items.keys()].sort((a, b) => items[a]!.text.length - items[b]!.text.length);
+  const cut = [...items];
+  let left = Math.max(0, limit);
+  for (const [rank, index] of shortestFirst.entries()) {
+    const item = items[index]!;
+    const share = Math.floor(left / (items.length - rank));
+    if (item.text.length > share) cut[index] = { ...item, text: item.text.slice(0, share), truncated: true };
+    left -= cut[index]!.text.length;
+  }
+  return cut;
+}
+
+function budgetEntries(entries: readonly EventEntry[], textBudget: number): { kept: Map<EventEntry, CompanyText[]>; deferred: Set<EventEntry> } {
+  const kept = new Map<EventEntry, CompanyText[]>();
+  const withText = entries.filter((entry) => entry.disclosures.length + entry.texts.length > 0);
+  const deferFrom = (index: number) => ({ kept, deferred: new Set(withText.slice(index)) });
+  let left = Math.max(0, textBudget);
+  for (const [index, entry] of withText.entries()) {
+    const disclosureLength = textLength(entry.disclosures);
+    const needed = disclosureLength + textLength(entry.texts);
+    if (needed <= left) {
+      kept.set(entry, [...entry.disclosures, ...entry.texts]);
+      left -= needed;
+      continue;
+    }
+    const wholeBudget = textBudget >= COMPANY_TEXT_LIMIT;
+    if (index > 0 || left === 0 || (disclosureLength >= left && !wholeBudget)) return deferFrom(index);
+    const items = disclosureLength < left
+      ? [...entry.disclosures, ...cutToFairShares(entry.texts, left - disclosureLength)]
+      : cutToFairShares([...entry.disclosures, ...entry.texts], left);
+    kept.set(entry, items);
+    left -= textLength(items);
+  }
+  return { kept, deferred: new Set() };
 }
 
 async function handleRead(
@@ -335,12 +402,10 @@ async function handleRead(
   textBudget: number,
   answerNeed: string[] | null = null,
 ): Promise<ConversationStep> {
-  const entries = entriesFor(call, conversation, read.pages);
-  const withText = entries.filter((entry) => entry.text !== null);
-  const budgeted = budgetCompanyText(withText.map((entry) => entry.text!), textBudget);
-  const kept = new Map(withText.map((entry, index) => [entry, budgeted[index] ?? null]));
-  const deferredIndex = entries.findIndex((entry) => kept.has(entry) && kept.get(entry) === null);
-  const handled = entries.filter((entry) => !entry.known && !(kept.has(entry) && kept.get(entry) === null));
+  const entries = entriesFor(deps, call, conversation, read.pages);
+  const { kept, deferred } = budgetEntries(entries, textBudget);
+  const deferredIndex = entries.findIndex((entry) => deferred.has(entry));
+  const handled = entries.filter((entry) => !entry.known && !deferred.has(entry));
 
   const last = read.pages.at(-1)!;
   const cursor = deferredIndex === -1
@@ -356,10 +421,7 @@ async function handleRead(
   });
   return {
     conversation: row,
-    companyText: handled.flatMap((entry) => {
-      const text = kept.get(entry);
-      return text ? [text] : [];
-    }),
+    companyText: handled.flatMap((entry) => kept.get(entry) ?? []),
     signInRequested: answerNeed !== null || handled.some((entry) => entry.signIn),
     signInScopes: neededScopes(answerNeed, handled),
     directRequested: handled.some((entry) => entry.direct),
@@ -442,7 +504,7 @@ export async function sendMessage(
   if (!sending) throw new ConversationFailure("conversation_busy");
 
   const body = messageBody(requestId, text, sending.cursor);
-  const post = (cursor: string | null) => request(deps, call, {
+  const post = (cursor: string | null) => request(deps, call, sending, {
     step: starting ? "conversation_start" : "conversation_message",
     url: conversationUrl(sending, starting ? undefined : "/{conversation}/messages", readQuery(cursor, POST_WAIT_S)),
     body,
@@ -527,7 +589,7 @@ export async function startConversation(
 export async function closeConversation(deps: PoppyDeps, call: ConversationCall, conversation: ConversationRow): Promise<ConversationRow> {
   if (conversation.closed || conversation.working || conversation.companyConversationId === null) return conversation;
   const requestId = requestIdFor(deps.requestIdKey, call, "close");
-  const answer = await request(deps, call, {
+  const answer = await request(deps, call, conversation, {
     step: "conversation_close",
     url: conversationUrl(conversation, "/{conversation}/close", {}),
     body: JSON.stringify({ id: requestId }),

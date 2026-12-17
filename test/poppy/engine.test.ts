@@ -304,7 +304,7 @@ describe("companyRequest with a Session target", () => {
     expect(await start()).toMatchObject({ type: "answered", status: 201 });
     const [sent] = protocolRequests();
     expect(sent!.headers["poppy-version"]).toBe("1.0");
-    expect(sent!.headers["poppy-extensions"]).toBe("\"operations\";v=\"3\"");
+    expect(sent!.headers["poppy-extensions"]).toBe("\"operations\";v=\"3\", \"links\";v=\"1\", \"disclosures\";v=\"1\"");
     const [session] = await deps.db.select().from(poppySessions);
     const rows = await deps.db.select().from(poppyWireLog).where(eq(poppyWireLog.step, "conversation_start"));
     expect(rows).toMatchObject([{ sessionId: session!.id, outcome: "answered", status: 201 }]);
@@ -378,6 +378,31 @@ describe("companyRequest with a Session target", () => {
     expect(sids).toHaveLength(2);
     expect(new Set(sids).size).toBe(2);
     expect(mock.conversations.size).toBe(1);
+  });
+
+  it("stops with extensions_changed instead of resending in a new Session whose Poppy-Extensions value differs from the request's", async () => {
+    const engine = await sessionEngine({ sessionEnded: "once" });
+    const pinned = "\"operations\";v=\"3\", \"links\";v=\"1\", \"disclosures\";v=\"1\"";
+    const fetch: SafeFetch = async (request) => {
+      const answer = await engine.deps.fetch(request);
+      const company = (await engine.target()).company;
+      await engine.deps.db.update(poppyCompanies).set({ document: { ...company.document, extensions: {} } }).where(eq(poppyCompanies.id, company.id));
+      return answer;
+    };
+    const answer = await companyRequest({ ...engine.deps, fetch }, {
+      step: "conversation_start",
+      method: "POST",
+      url: { base: ENDPOINT },
+      headers: { "content-type": "application/json" },
+      body: messageBody(),
+      resend: "safe",
+      company: "mock.test",
+      userId: engine.alice,
+      target: await engine.target(),
+      extensions: pinned,
+    });
+    expect(answer).toEqual({ type: "stopped", code: "extensions_changed" });
+    expect(engine.protocolRequests().map((request) => request.headers["poppy-extensions"])).toEqual([pinned]);
   });
 
   it("stops after the second Session when session_ended always answers", async () => {

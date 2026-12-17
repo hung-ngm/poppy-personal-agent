@@ -294,6 +294,9 @@ async function sessionHeaders(
   };
 }
 
+const keepsExtensions = (request: CompanyRequest, row: SessionRow) =>
+  request.extensions === undefined || request.extensions === row.poppyExtensions;
+
 async function openSession(
   deps: PoppyDeps,
   request: CompanyRequest & { target: SessionTarget },
@@ -318,7 +321,7 @@ async function openSession(
   }
 
   const row = await ensureSession(deps, target.scope, version);
-  if (request.extensions !== undefined && request.extensions !== row.poppyExtensions) return { type: "stopped", code: "extensions_changed" };
+  if (!keepsExtensions(request, row)) return { type: "stopped", code: "extensions_changed" };
   return { target, version, row };
 }
 
@@ -459,7 +462,9 @@ export async function companyRequest(deps: PoppyDeps, request: CompanyRequest): 
         await endSession(deps, session.row.id, "session_ended");
         if (request.resend === "never" || restarted) return { type: "stopped", code: "session_ended" };
         restarted = true;
-        session = { ...session, row: await ensureSession(deps, session.target.scope, session.version) };
+        const row = await ensureSession(deps, session.target.scope, session.version);
+        if (!keepsExtensions(request, row)) return { type: "stopped", code: "extensions_changed" };
+        session = { ...session, row };
         continue;
       }
     }
