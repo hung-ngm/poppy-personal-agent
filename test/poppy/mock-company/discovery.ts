@@ -25,7 +25,8 @@ export type MockHosts = {
 
 export type MockResponse =
   | { kind: "answer"; status: number; headers: Record<string, string>; body: string }
-  | { kind: "timeout" };
+  | { kind: "timeout" }
+  | { kind: "reset" };
 
 export function mockHosts(origin: string): MockHosts {
   const url = new URL(origin);
@@ -59,7 +60,7 @@ export function mockHosts(origin: string): MockHosts {
   };
 }
 
-function json(status: number, value: unknown, headers: Record<string, string> = {}): MockResponse {
+export function json(status: number, value: unknown, headers: Record<string, string> = {}): MockResponse {
   return { kind: "answer", status, headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(value) };
 }
 

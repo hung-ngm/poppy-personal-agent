@@ -1,9 +1,21 @@
-import { describe, expect, it } from "vitest";
-import { poppyWireLog } from "../../server/db/schema/poppy";
+import { randomBytes } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { poppyCompanies, poppySessions, poppyWireLog } from "../../server/db/schema/poppy";
+import { findAddedCompany } from "../../server/utils/poppy/added-companies";
+import type { PoppyDeps } from "../../server/utils/poppy/deps";
+import { discoverCompany } from "../../server/utils/poppy/discovery";
 import { companyRequest, DISCOVERY_CAPS, PROTOCOL_CAPS } from "../../server/utils/poppy/engine";
-import type { CompanyRequest } from "../../server/utils/poppy/engine";
+import type { CompanyRequest, SessionTarget } from "../../server/utils/poppy/engine";
 import type { SafeAnswer, SafeFetch, SafeRequest } from "../../server/utils/poppy/fetch";
-import { baseDeps, testConfig } from "./helpers/deps";
+import { expectNoViolations } from "./mock-company";
+import type { MockCompany, RecordedRequest } from "./mock-company";
+import type { MockKnobs } from "./mock-company/knobs";
+import { fakeClock } from "./helpers/clock";
+import type { FakeClock } from "./helpers/clock";
+import { baseDeps, companyWithAgent, TEST_ALLOWLIST, testConfig } from "./helpers/deps";
+import { withPoppyEnv } from "./helpers/env";
+import { insertUser, markAdded } from "./helpers/fixtures";
 
 function scriptedFetch(answers: SafeAnswer[]) {
   const sent: SafeRequest[] = [];
@@ -218,5 +230,249 @@ describe("companyRequest discovery request", () => {
     }
     await expect(companyRequest(deps, poppyJsonRequest({ approval: "x" }))).rejects.toThrow(TypeError);
     expect(sent).toEqual([]);
+  });
+});
+
+const ENDPOINT = "https://api.mock.test/poppy/conversations";
+
+let env: Awaited<ReturnType<typeof withPoppyEnv>>;
+let linked: MockCompany | undefined;
+
+beforeAll(async () => {
+  env = await withPoppyEnv();
+});
+afterAll(() => env.restore());
+afterEach(() => {
+  if (linked) expectNoViolations(linked);
+  linked = undefined;
+});
+
+type SessionEngine = {
+  mock: MockCompany;
+  deps: PoppyDeps;
+  clock: FakeClock;
+  alice: string;
+  target(userId?: string, eveSessionId?: string): Promise<SessionTarget>;
+  protocolRequests(): RecordedRequest[];
+  start(overrides?: Partial<CompanyRequest>): ReturnType<typeof companyRequest>;
+};
+
+const messageBody = (text = "What do you sell?") => JSON.stringify({ id: `msg_${randomBytes(16).toString("base64url")}`, message: { author: { type: "agent" }, text } });
+
+async function sessionEngine(knobs: Partial<MockKnobs> = {}): Promise<SessionEngine> {
+  const clock = fakeClock();
+  const { mock, deps } = await companyWithAgent({ knobs, clock });
+  linked = mock;
+  const alice = await insertUser(deps.db, "alice");
+  await markAdded(deps, alice, "mock.test");
+  const target = async (userId = alice, eveSessionId = "eve_session_1"): Promise<SessionTarget> => {
+    const found = await findAddedCompany(deps, userId, "mock.test");
+    if (!found?.added.companyUserId) throw new Error(`${userId} has not added mock.test`);
+    return { scope: { userId, addedCompanyId: found.added.id, eveSessionId }, company: found.company, companyUserId: found.added.companyUserId };
+  };
+  const engine: SessionEngine = {
+    mock,
+    deps,
+    clock,
+    alice,
+    target,
+    protocolRequests: () => mock.requests.filter((request) => !request.path.startsWith("/.well-known/")),
+    start: async (overrides = {}) => companyRequest(deps, {
+      step: "conversation_start",
+      method: "POST",
+      url: { base: ENDPOINT },
+      headers: { "content-type": "application/json" },
+      body: messageBody(),
+      resend: "safe",
+      company: "mock.test",
+      userId: alice,
+      target: await target(),
+      ...overrides,
+    }),
+  };
+  return engine;
+}
+
+const sidOf = (request: RecordedRequest) => {
+  const token = request.headers["poppy-session"]!;
+  return JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString()).sid as string;
+};
+
+describe("companyRequest with a Session target", () => {
+  it("signs a Session JWT per attempt and writes the Session row id on its Wire log row", async () => {
+    const { start, protocolRequests, deps } = await sessionEngine();
+    expect(await start()).toMatchObject({ type: "answered", status: 201 });
+    const [sent] = protocolRequests();
+    expect(sent!.headers["poppy-version"]).toBe("1.0");
+    expect(sent!.headers["poppy-extensions"]).toBeUndefined();
+    const [session] = await deps.db.select().from(poppySessions);
+    const rows = await deps.db.select().from(poppyWireLog).where(eq(poppyWireLog.step, "conversation_start"));
+    expect(rows).toMatchObject([{ sessionId: session!.id, outcome: "answered", status: 201 }]);
+  });
+
+  it("refuses a request to cdn.mock.test before sending", async () => {
+    const { start, protocolRequests } = await sessionEngine();
+    expect(await start({ step: "conversation_events", method: "GET", url: { base: "https://cdn.mock.test/logo.png" }, body: undefined }))
+      .toEqual({ type: "refused", reason: "not_session_destination" });
+    expect(protocolRequests()).toEqual([]);
+  });
+
+  it.each([
+    ["another path on the endpoint's host", "https://api.mock.test/other"],
+    ["a path that only shares the endpoint's prefix", `${ENDPOINT}X`],
+  ])("refuses %s before sending", async (_case, base) => {
+    const { start, protocolRequests } = await sessionEngine();
+    expect(await start({ step: "conversation_events", method: "GET", url: { base }, body: undefined }))
+      .toEqual({ type: "refused", reason: "not_session_destination" });
+    expect(protocolRequests()).toEqual([]);
+  });
+
+  it("starts one new Session after session_ended once and succeeds", async () => {
+    const { start, protocolRequests, mock } = await sessionEngine({ sessionEnded: "once" });
+    expect(await start()).toMatchObject({ type: "answered", status: 201 });
+    const sids = protocolRequests().map(sidOf);
+    expect(sids).toHaveLength(2);
+    expect(new Set(sids).size).toBe(2);
+    expect(mock.conversations.size).toBe(1);
+  });
+
+  it("stops after the second Session when session_ended always answers", async () => {
+    const { start, protocolRequests, deps } = await sessionEngine({ sessionEnded: "always" });
+    expect(await start()).toEqual({ type: "stopped", code: "session_ended" });
+    expect(new Set(protocolRequests().map(sidOf)).size).toBe(2);
+    expect((await deps.db.select().from(poppySessions)).map((row) => row.endReason)).toEqual(["session_ended", "session_ended"]);
+  });
+
+  it("returns stopped session_ended without a resend when resend is never", async () => {
+    const { start, protocolRequests } = await sessionEngine({ sessionEnded: "once" });
+    expect(await start({ resend: "never" })).toEqual({ type: "stopped", code: "session_ended" });
+    expect(protocolRequests()).toHaveLength(1);
+  });
+
+  it("stops on invalid_session with one sid", async () => {
+    const { start, protocolRequests, deps } = await sessionEngine({ invalidSession: true });
+    expect(await start()).toEqual({ type: "stopped", code: "invalid_session" });
+    expect(protocolRequests()).toHaveLength(1);
+    expect(await deps.db.select().from(poppySessions)).toHaveLength(1);
+  });
+
+  it("ends the Session on version_unsupported, rediscovers once, and sends nothing again", async () => {
+    const { start, protocolRequests, deps, mock, alice, clock } = await sessionEngine({ versionUnsupported: true });
+    expect(await start()).toEqual({ type: "stopped", code: "version_unsupported" });
+    expect((await deps.db.select().from(poppySessions)).map((row) => row.endReason)).toEqual(["version_unsupported"]);
+    const [company] = await deps.db.select().from(poppyCompanies);
+    expect(company!.expiresAt!.getTime()).toBeLessThanOrEqual(clock.now());
+    const before = mock.requests.length;
+    expect(await discoverCompany(deps, "mock.test", { fresh: true, userId: alice })).toMatchObject({ ok: true });
+    expect(mock.requests.slice(before).filter((request) => request.path === "/.well-known/poppy.json")).toHaveLength(1);
+    expect(protocolRequests()).toHaveLength(1);
+  });
+
+  it("waits out a 2 second Retry-After and succeeds", async () => {
+    const { start, protocolRequests, clock } = await sessionEngine({ rateLimit: 2 });
+    const started = clock.now();
+    expect(await start()).toMatchObject({ type: "answered", status: 201 });
+    expect(protocolRequests()).toHaveLength(2);
+    expect(clock.now() - started).toBeGreaterThanOrEqual(2_000);
+  });
+
+  it("stops on a 120 second Retry-After, and another app user's request inside it sends nothing", async () => {
+    const { start, protocolRequests, deps, target } = await sessionEngine({ rateLimit: 120 });
+    expect(await start()).toEqual({ type: "stopped", code: "rate_limited" });
+    expect(protocolRequests()).toHaveLength(1);
+    const bob = await insertUser(deps.db, "bob");
+    await markAdded(deps, bob, "mock.test");
+    expect(await start({ userId: bob, target: await target(bob) })).toEqual({ type: "stopped", code: "rate_limited" });
+    expect(protocolRequests()).toHaveLength(1);
+  });
+
+  it("returns a 429 as answered with its Retry-After when resend is never", async () => {
+    const { start, deps } = await sessionEngine({ rateLimit: 120 });
+    const answer = await start({ resend: "never" });
+    expect(answer).toMatchObject({ type: "answered", status: 429 });
+    if (answer.type === "answered") expect(answer.headers.get("retry-after")).toBe("120");
+    const [company] = await deps.db.select().from(poppyCompanies);
+    expect(company!.retryAfterUntil).not.toBeNull();
+  });
+
+  it("resends a 503 without Retry-After after a backoff", async () => {
+    const { start, protocolRequests } = await sessionEngine({ serviceUnavailable: { retryAfter: null, times: 1 } });
+    expect(await start()).toMatchObject({ type: "answered", status: 201 });
+    expect(protocolRequests()).toHaveLength(2);
+  });
+
+  it("returns the redirect from the events URL and sends nothing to cdn.mock.test", async () => {
+    const { start, mock, target, deps, alice } = await sessionEngine({ redirectFromEndpoint: true });
+    const started = await start();
+    const conversation = started.type === "answered" ? JSON.parse(started.body).conversation_id as string : "";
+    const answer = await companyRequest(deps, {
+      step: "conversation_events",
+      method: "GET",
+      url: { base: ENDPOINT, path: "/{conversation}/events", params: { conversation } },
+      resend: "safe",
+      company: "mock.test",
+      userId: alice,
+      target: await target(),
+    });
+    expect(answer).toMatchObject({ type: "redirect", status: 307, location: "https://cdn.mock.test/poppy/moved/events" });
+    expect(mock.requests.filter((request) => request.host === "cdn.mock.test")).toEqual([]);
+  });
+
+  it("returns maybe_sent after one attempt when a POST is dropped and resend is never", async () => {
+    const { start, protocolRequests } = await sessionEngine({ dropAfterAccept: "once" });
+    expect(await start({ resend: "never" })).toEqual({ type: "maybe_sent" });
+    expect(protocolRequests()).toHaveLength(1);
+  });
+
+  it("sends the same body 3 times when every answer is dropped, and the Mock Company acts once", async () => {
+    const { start, protocolRequests, mock } = await sessionEngine({ dropAfterAccept: "always" });
+    const body = messageBody();
+    expect(await start({ body })).toEqual({ type: "maybe_sent" });
+    expect(protocolRequests().map((request) => request.body)).toEqual([body, body, body]);
+    expect(mock.conversations.size).toBe(1);
+    const [conversation] = mock.conversations.values();
+    expect(conversation!.events.filter((event) => (event.message as { role?: string } | undefined)?.role === "user")).toHaveLength(1);
+  });
+
+  it("delivers a Uint8Array body byte for byte", async () => {
+    const { start, protocolRequests } = await sessionEngine();
+    const bytes = new TextEncoder().encode(messageBody("Caf\u00e9 \u2713 \ud83d\udce6"));
+    expect(await start({ body: bytes })).toMatchObject({ type: "answered", status: 201 });
+    expect(Buffer.from(protocolRequests()[0]!.bodyBytes!).equals(Buffer.from(bytes))).toBe(true);
+  });
+
+  it("sends approval as Poppy-Approval", async () => {
+    const { start, protocolRequests } = await sessionEngine();
+    await start({ approval: "apr_test_approval" });
+    expect(protocolRequests()[0]!.headers["poppy-approval"]).toBe("apr_test_approval");
+  });
+
+  it("stops with extensions_changed and sends nothing when extensions differ from the Session's", async () => {
+    const { start, protocolRequests } = await sessionEngine();
+    expect(await start({ extensions: "\"example.com/gift-wrap\";v=\"1\"" })).toEqual({ type: "stopped", code: "extensions_changed" });
+    expect(protocolRequests()).toEqual([]);
+  });
+
+  it("refuses a Company removed from the allowlist and sends nothing", async () => {
+    const engine = await sessionEngine();
+    const target = await engine.target();
+    const config = testConfig({ companyAllowlist: TEST_ALLOWLIST.filter((domain) => !domain.endsWith("mock.test")) });
+    const answer = await companyRequest({ ...engine.deps, config }, {
+      step: "conversation_start",
+      method: "POST",
+      url: { base: ENDPOINT },
+      body: messageBody(),
+      resend: "safe",
+      company: "mock.test",
+      userId: engine.alice,
+      target,
+    });
+    expect(answer).toEqual({ type: "refused", reason: "not_allowed" });
+    expect(engine.protocolRequests()).toEqual([]);
+  });
+
+  it("refuses an engine-owned header on a Session request", async () => {
+    const { start } = await sessionEngine();
+    await expect(start({ headers: { "Poppy-Session": "forged" } })).rejects.toThrow(TypeError);
   });
 });
