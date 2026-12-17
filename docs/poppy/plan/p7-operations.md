@@ -68,7 +68,7 @@ Before P7, a Company that wants the User's Approval can only refuse the request.
 
 ## Protocol rules
 
-Sources use short names. OPS is `refs/personal-agent-protocol/content/versions/1.0/extensions/operations.mdx`. SPEC is `refs/personal-agent-protocol/content/versions/1.0/spec.mdx`. GUIDES is `refs/personal-agent-protocol/content/versions/1.0/guides.mdx`. Research notes are under `refs/_research/`. Numbers after a colon are line numbers.
+Sources use short names. OPS is `repos/personal-agent-protocol/content/versions/1.0/extensions/operations.mdx`. SPEC is `repos/personal-agent-protocol/content/versions/1.0/spec.mdx`. GUIDES is `repos/personal-agent-protocol/content/versions/1.0/guides.mdx`. Research notes are under `repos/_research/`. Numbers after a colon are line numbers.
 
 | # | Rule | Source |
 |---|---|---|
@@ -485,7 +485,7 @@ Each sub-step ends in a check. Start a sub-step only after the check before it p
 
 ### 7. Challenge intake in the API call path
 
-1. Create `server/utils/poppy/operation-challenge.ts`. Port the constraints of `refs/personal-agent-protocol/kit/company/schemas/operation.schema.json` and `approval-declined.schema.json` into zod. Do not import from `refs/`.
+1. Create `server/utils/poppy/operation-challenge.ts`. Port the constraints of `repos/personal-agent-protocol/kit/company/schemas/operation.schema.json` and `approval-declined.schema.json` into zod. Do not import from `repos/`.
 
    ```ts
    export type JsonObject = { [key: string]: JsonValue };

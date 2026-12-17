@@ -1,12 +1,12 @@
 # Poppy implementation plan
 
-This plan makes the deployment a Personal Agent that speaks Poppy 1.0. It lands as eight steps. Each step is one change with its own evidence. Each step lands as small commits straight to `main`, and each step ends with a check of the app in production.
+This plan makes the deployment a Personal Agent that speaks Poppy 1.0. It lands as eight steps. Each step is one change with its own evidence. Each step lands as one pull request, and each step ends with a check of the app in production.
 
 Read [GLOSSARY.md](../../../GLOSSARY.md) first. The plan uses its terms exactly. The decisions behind the plan are in [docs/adr/](../../adr/).
 
 The plan is a checklist. An owner runs it box by box. Nobody starts a step until its **Depends on** boxes are checked.
 
-The Operator confirmed this plan on 2026-12-11. A change to the contract below needs the Operator's agreement first.
+The Operator confirmed this plan on 2026-12-11, and moved landing from commits on `main` to pull requests on 2026-12-15. A change to the contract below needs the Operator's agreement first.
 
 ## What v1 is
 
@@ -33,17 +33,18 @@ P1 and P2 are independent. P3 to P8 run in order, each after the one before has 
 
 ## How work lands
 
-Work lands as small commits straight to `main`. The plan uses no pull requests and no long-lived branches.
+Work lands through pull requests. Nobody commits to `main` directly (`AGENTS.md`, "Landing work").
 
-- **One commit per build item that ends in a check.** Each step file's build instructions are numbered groups, and each group ends in a **Check**. A group is one commit. Split a group further when a smaller commit still passes its checks.
-- **Every commit leaves `main` deployable.** `pnpm typecheck`, `pnpm lint`, and `pnpm test` pass before the push. P2 adds `pnpm test` and a third half of `pnpm typecheck` that covers `test/`.
-- **A push to `main` is a production deploy.** Vercel builds `main` for production, and the build applies the migrations in `server/db/migrations/postgresql/` (`docs/ENVIRONMENT.md`). Whoever pushes checks that the deployment is Ready before the next push.
+- **One pull request per step.** A step is built on its own branch, named after the step, such as `p4-companies-and-add-flow`. P3 lands as three pull requests, one each for P3a, P3b, and P3c. The body is written with `/mattpocock-skills:pr`.
+- **One commit per build item that ends in a check.** Each step file's build instructions are numbered groups, and each group ends in a **Check**. A group is one commit on the step's branch. Split a group further when a smaller commit still passes its checks.
+- **Every commit passes the checks.** `pnpm typecheck`, `pnpm lint`, and `pnpm test` pass before each commit, so any commit could be the one that reaches production.
+- **A merge to `main` is a production deploy.** Vercel builds `main` for production, and the build applies the migrations in `server/db/migrations/postgresql/` (`docs/ENVIRONMENT.md`). The branch's preview deployment comes first, and the Operator merges. Whoever merges checks that the production deployment is Ready before the next merge.
 - **Migrations only add.** A commit may add a table, a nullable column, or an index. No commit drops or renames a column that the previous deployment still reads. That rule keeps a rollback to the previous deployment safe.
 - **Unfinished work stays dark.** Poppy is off until its four variables are set. Once Poppy is on in production, order the commits of a step so that the engine lands first, then the routes, and the tool or the navigation link lands last. An app user never reaches a half-built page, and the model never sees a half-built tool.
-- **Fix forward, or roll back first.** If production breaks, promote the previous deployment or push a `git revert`, then fix on `main`.
+- **Fix forward, or roll back first.** If production breaks, promote the previous deployment or merge a pull request that reverts the change, then fix on a new branch.
 - **Operator checkpoints.** Two moments cannot be undone, so the Operator says go before each. P2 waits before the four variables are set in production, because that publishes the permanent `client_id` URL. P3 waits before the first request to Cliffside Retail, because that is when a Company first sees the identity. New pages need no gate. The Operator sees them in production during the step's production check.
 
-P1 is the one exception. It is a throwaway prototype, so its code lives on a branch that is never merged and is deleted afterwards. The branch exists to get a preview deployment for the redeploy test. Only P1's result reaches `main`, as a commit that updates ADR 0006 and this README.
+P1 is the one exception. It is a throwaway prototype, so its code lives on a branch that is never merged and is deleted afterwards. The branch exists to get a preview deployment for the redeploy test. Only P1's result reaches `main`, as a pull request that updates ADR 0006 and this README.
 
 ## Verification rule
 
@@ -311,7 +312,7 @@ Rules for every result:
 - After a request gets no answer, the engine resends it only where the protocol makes the resend safe. Those cases are a conversation `POST` with the same request id (spec 1.0:1522, 1603-1611), a request with the same Approval before its expiry, and a read. See ADR 0007. A request that never left the process cannot have reached the Company. A 429 says the Company refused the request, and the spec expects it to be sent again after `Retry-After` (spec 1.0:1201-1205). Either may be sent again.
 - A Company with several domains under one issuer is out of v1. The engine answers `domain_conflict`.
 - Every delegated key and every DPoP key serves one Company User ID.
-- Content under `refs/` is reference material. Port ideas and test cases from it. Do not import from it, and do not run anything in it.
+- Content under `repos/` is reference material. Port ideas and test cases from it. Do not import from it, and do not run anything in it.
 
 ## Step file template
 
@@ -322,7 +323,7 @@ Each step file has these sections in this order.
 3. **Files.** What the step creates and what it edits.
 4. **The one change.** What exists after the step that did not exist before.
 5. **Protocol rules.** A table of the rules this step must satisfy, each with its source in the spec.
-6. **Build instructions.** Numbered. Each item names a file, an export, its signature, and its behaviour, or gives a command to run. Each numbered group ends in a check and is one commit on `main`.
+6. **Build instructions.** Numbered. Each item names a file, an export, its signature, and its behaviour, or gives a command to run. Each numbered group ends in a check and is one commit in the step's pull request.
 7. **Owner-written piece.** One function of 5 to 10 lines where a real trade-off exists. The step file prepares the signature and states the trade-off. The owner writes the body.
 8. **Result you see.**
 9. **Verification.** Unit, live, perf, and production boxes.
@@ -331,7 +332,7 @@ Each step file has these sections in this order.
 
 ## What stays unproven until a step runs
 
-- That a push to `main` deploys to production without a manual step is assumed from the Vercel link and the GitHub remote. The first production check confirms it.
+- That a push to `main` deploys to production without a manual step was confirmed by P2's production check on 2026-12-14. A merge pushes to `main`.
 - The wake path in ADR 0006 has not run with a wait that is not an OAuth sign-in. P1 settles it. The fallback is a loop of durable sleeps that polls the internal API. P1 also settles whether a tool body sees its wait end, whether the call id is stable when Eve runs a call again, and whether a deadline ends a wait without a sweep.
 - Whether Vercel can scope `POPPY_ROOT_KEY` and `POPPY_KEK` to the `web` service alone is not verified. If it cannot, the Eve service also receives them, and the rule that no Eve code reads them is the only guard.
 - Poppy 1.0 has no field that says which account signed in at a Company. v1 tells accounts apart by a label that the User types.

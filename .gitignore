@@ -17,4 +17,4 @@ dist
 .env*
 
 # Reference repos cloned for research, never committed
-refs
+repos

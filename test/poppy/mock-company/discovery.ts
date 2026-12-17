@@ -1,0 +1,161 @@
+import type { MockKnobs } from "./knobs";
+
+export const DEFAULT_ORIGIN = "https://mock.test";
+export const OTHER_COMPANY_HOSTS = ["other.test", "evil.test"] as const;
+export const MOCK_COMPANY_NAME = "Mock Company";
+export const OVERSIZED_BYTES = 150_000;
+export const UPLOAD_PATH = "/uploads/poppy.json";
+export const WELL_KNOWN_POPPY = "/.well-known/poppy.json";
+export const WELL_KNOWN_PRM = "/.well-known/oauth-protected-resource";
+const WELL_KNOWN_AS = "/.well-known/oauth-authorization-server";
+
+export type MockHosts = {
+  origin: string;
+  scheme: string;
+  company: string;
+  www: string;
+  api: string;
+  cdn: string;
+  auth: string;
+  issuer: string;
+  issuerMetadataPath: string;
+  conversationEndpoint: string;
+  internalEndpoint: string;
+};
+
+export type MockResponse =
+  | { kind: "answer"; status: number; headers: Record<string, string>; body: string }
+  | { kind: "timeout" };
+
+export function mockHosts(origin: string): MockHosts {
+  const url = new URL(origin);
+  if (origin === DEFAULT_ORIGIN) {
+    return {
+      origin,
+      scheme: "https:",
+      company: "mock.test",
+      www: "www.mock.test",
+      api: "api.mock.test",
+      cdn: "cdn.mock.test",
+      auth: "auth.mock.test",
+      issuer: "https://auth.mock.test",
+      issuerMetadataPath: WELL_KNOWN_AS,
+      conversationEndpoint: "https://api.mock.test/poppy/conversations",
+      internalEndpoint: "https://internal.test/poppy/conversations",
+    };
+  }
+  return {
+    origin: url.origin,
+    scheme: url.protocol,
+    company: url.host,
+    www: url.host,
+    api: url.host,
+    cdn: url.host,
+    auth: url.host,
+    issuer: `${url.origin}/issuer`,
+    issuerMetadataPath: `${WELL_KNOWN_AS}/issuer`,
+    conversationEndpoint: `${url.origin}/poppy/conversations`,
+    internalEndpoint: "https://internal.test/poppy/conversations",
+  };
+}
+
+function json(status: number, value: unknown, headers: Record<string, string> = {}): MockResponse {
+  return { kind: "answer", status, headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(value) };
+}
+
+function redirect(location: string): MockResponse {
+  return { kind: "answer", status: 302, headers: { location }, body: "" };
+}
+
+const notFound = (): MockResponse => json(404, { error: "not_found" });
+
+export function poppyDocument(knobs: MockKnobs, hosts: MockHosts, servedHost: string): Record<string, unknown> {
+  const { protocol_version, supported_versions } = knobs.versions;
+  return {
+    protocol_version,
+    ...(supported_versions ? { supported_versions } : {}),
+    organization: { name: MOCK_COMPANY_NAME, domain: knobs.domainMismatch ? "elsewhere.test" : servedHost },
+    ...(knobs.issuer ? { auth: { issuer: hosts.issuer } } : {}),
+    agent: {
+      protocols: [
+        { type: "a2a", endpoint: `${hosts.scheme}//${hosts.api}/a2a`, description: "Another protocol" },
+        {
+          type: "poppy",
+          endpoint: knobs.endpointOnInternalHost ? hosts.internalEndpoint : hosts.conversationEndpoint,
+          description: "Questions about our products",
+        },
+      ],
+    },
+    extensions: { "example.com/gift-wrap": [{ version: "1", endpoint: `${hosts.scheme}//${hosts.api}/gift-wrap` }] },
+    unknown_field: { ignored: true },
+  };
+}
+
+function documentResponse(knobs: MockKnobs, hosts: MockHosts, servedHost: string, document = poppyDocument(knobs, hosts, servedHost)): MockResponse {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (knobs.cacheControl !== null) headers["cache-control"] = knobs.cacheControl;
+  if (knobs.oversizedPoppyJson) document = { ...document, padding: "x".repeat(OVERSIZED_BYTES) };
+  let body = JSON.stringify(document);
+  if (knobs.duplicateMembers) body = `{"organization":{"name":"Shadow","domain":"elsewhere.test"},${body.slice(1)}`;
+  return { kind: "answer", status: 200, headers, body };
+}
+
+function protectedResource(knobs: MockKnobs, hosts: MockHosts, servedHost: string): MockResponse {
+  if (knobs.prmStatus === "timeout") return { kind: "timeout" };
+  const status = knobs.prmStatus ?? (knobs.issuer ? 200 : 404);
+  if (status === 404) return notFound();
+  if (status !== 200) return json(status, { error: "server_error" });
+  return json(200, {
+    resource: `${hosts.scheme}//${servedHost}`,
+    authorization_servers: knobs.issuer ? [hosts.issuer] : [],
+  });
+}
+
+function issuerMetadata(knobs: MockKnobs, hosts: MockHosts): MockResponse {
+  const listed = [...new Set([hosts.company, hosts.www])].map((host) => `${hosts.scheme}//${host}`);
+  return json(200, {
+    issuer: hosts.issuer,
+    token_endpoint: `${hosts.issuer}/oauth/token`,
+    revocation_endpoint: `${hosts.issuer}/oauth/revoke`,
+    grant_types_supported: ["refresh_token"],
+    protected_resources: knobs.issuerNotListing ? ["https://elsewhere.test"] : listed,
+  });
+}
+
+function otherCompany(host: string, path: string): MockResponse {
+  if (path !== WELL_KNOWN_POPPY) return notFound();
+  return json(200, {
+    protocol_version: "1.0",
+    organization: { name: `Company at ${host}`, domain: host },
+    agent: { protocols: [{ type: "poppy", endpoint: `https://${host}/poppy/conversations`, description: "Anything" }] },
+  });
+}
+
+export function discoveryResponse(knobs: MockKnobs, hosts: MockHosts, url: URL): MockResponse | undefined {
+  const { host, pathname } = url;
+  if ((OTHER_COMPANY_HOSTS as readonly string[]).includes(host)) return otherCompany(host, pathname);
+
+  for (const [version, documentUrl] of Object.entries(knobs.versions.supported_versions ?? {})) {
+    if (url.href === documentUrl) {
+      const document: Record<string, unknown> = { ...poppyDocument(knobs, hosts, host), protocol_version: version };
+      delete document.supported_versions;
+      return documentResponse(knobs, hosts, host, document);
+    }
+  }
+
+  const companyHost = host === hosts.company || host === hosts.www;
+  if (companyHost && pathname === WELL_KNOWN_POPPY) {
+    if (host === hosts.company && hosts.company !== hosts.www) {
+      if (knobs.redirectToHttp) return redirect(`http://${hosts.www}${WELL_KNOWN_POPPY}`);
+      if (knobs.redirectToUpload) return redirect(`${hosts.scheme}//${hosts.company}${UPLOAD_PATH}`);
+      if (knobs.redirectApexToWww) return redirect(`${hosts.scheme}//${hosts.www}${WELL_KNOWN_POPPY}`);
+    }
+    return documentResponse(knobs, hosts, host);
+  }
+  if (companyHost && pathname === UPLOAD_PATH) return documentResponse(knobs, hosts, host);
+  if (companyHost && pathname === WELL_KNOWN_PRM) return protectedResource(knobs, hosts, host);
+  if (host === hosts.auth && pathname === hosts.issuerMetadataPath) {
+    return knobs.issuer ? issuerMetadata(knobs, hosts) : notFound();
+  }
+  return undefined;
+}
