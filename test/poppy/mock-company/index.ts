@@ -1,5 +1,6 @@
 import { TransportFailure } from "../../../server/utils/poppy/fetch.ts";
 import type { LookupAll, Transport, TransportInit } from "../../../server/utils/poppy/fetch.ts";
+import { apiDocumentResponse, createShopApi, isShopRequest, RATE_LIMIT_ONCE_S } from "./api.ts";
 import { createConversations } from "./conversations.ts";
 import type { MockAgentScript, MockConversation } from "./conversations.ts";
 import { DEFAULT_ORIGIN, discoveryResponse, json, mockHosts, OTHER_COMPANY_HOSTS, poppyDocument } from "./discovery.ts";
@@ -89,6 +90,7 @@ export function createMockCompany(options: {
   let retryAfterUntil = 0;
   let rateLimitUsed = false;
   let serviceUnavailableAnswers = 0;
+  let apiRateLimitUsed = false;
 
   const lookup: LookupAll = async (host) => {
     if (host === "internal.test") return [INTERNAL_ADDRESS];
@@ -110,12 +112,13 @@ export function createMockCompany(options: {
   };
 
   const sessions = createSessionVerifier({ knobs, now: clock.now, resolveAgent: options.resolveAgent, identifier, listedExtensions, violate });
+  const shop = createShopApi({ knobs, hosts });
   const conversations = createConversations({ knobs, now: clock.now, sleep: clock.sleep, endpoint: hosts.conversationEndpoint, agent, violate });
 
   const isSessionDestination = (url: URL) => {
     const endpoint = hosts.conversationEndpoint.replace(/\/+$/, "");
     const href = `${url.origin}${url.pathname}`;
-    return href === endpoint || href.startsWith(`${endpoint}/`);
+    return href === endpoint || href.startsWith(`${endpoint}/`) || isShopRequest(hosts, url);
   };
 
   const retryAfter = (seconds: number, status: 429 | 503) =>
@@ -137,6 +140,12 @@ export function createMockCompany(options: {
       if (poppyHeaders.length > 0) violate("discovery.poppy_header", inbound.index, `${url.pathname} carried ${poppyHeaders.join(", ")}`);
       return discovery;
     }
+    const apiDocument = apiDocumentResponse(knobs, hosts, url);
+    if (apiDocument) {
+      const poppyHeaders = Object.keys(headers).filter((name) => name.startsWith("poppy-"));
+      if (poppyHeaders.length > 0) violate("api_document.poppy_header", inbound.index, `${url.pathname} carried ${poppyHeaders.join(", ")}`);
+      return apiDocument;
+    }
 
     if (!isSessionDestination(url)) {
       if (headers["poppy-session"] !== undefined) {
@@ -156,6 +165,11 @@ export function createMockCompany(options: {
       retryAfterUntil = nowMs + knobs.rateLimit * 1_000;
       return retryAfter(knobs.rateLimit, 429);
     }
+    if (knobs.rateLimitOnce && !apiRateLimitUsed && isShopRequest(hosts, url)) {
+      apiRateLimitUsed = true;
+      retryAfterUntil = nowMs + RATE_LIMIT_ONCE_S * 1_000;
+      return retryAfter(RATE_LIMIT_ONCE_S, 429);
+    }
     if (knobs.serviceUnavailable && serviceUnavailableAnswers < knobs.serviceUnavailable.times) {
       serviceUnavailableAnswers++;
       const seconds = knobs.serviceUnavailable.retryAfter;
@@ -171,6 +185,7 @@ export function createMockCompany(options: {
       redirectTargets.add(location);
       return { kind: "answer", status: 307, headers: { location }, body: "" };
     }
+    if (isShopRequest(hosts, url)) return shop.handle(inbound);
     return conversations.handle(inbound, verified.session);
   }
 

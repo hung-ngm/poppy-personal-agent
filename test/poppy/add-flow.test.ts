@@ -246,7 +246,7 @@ describe("listing Companies", () => {
     if (result.status !== "ok") throw new Error("expected ok");
     expect(result.company).toBeNull();
     expect(result.data).toEqual({
-      added: [{ domain: "mock.test", addedAt: added!.decidedAt!.toISOString(), offers: { agent: true, apis: [], web: false } }],
+      added: [{ domain: "mock.test", addedAt: added!.decidedAt!.toISOString(), offers: { agent: true, apis: ["openapi", "mcp"], web: false } }],
       waiting: [{ act: "add", domain: "other.test", url: waiting.url }],
       allowed: ["www.mock.test", "api.mock.test", "cdn.mock.test", "auth.mock.test", "other.test", "internal.test"],
     });
@@ -254,7 +254,13 @@ describe("listing Companies", () => {
     expect(result.companyText).toEqual([{
       source: "company",
       company: "mock.test",
-      text: "Name: Mock Company\nAgent (a2a): Another protocol\nAgent (poppy): Questions about our products",
+      text: [
+        "Name: Mock Company",
+        "Agent (a2a): Another protocol",
+        "Agent (poppy): Questions about our products",
+        "API (openapi): Shop API: search products, add them to the cart, read orders.",
+        "API (mcp): The same shop as an MCP server.",
+      ].join("\n"),
       truncated: false,
     }]);
     const json = JSON.stringify(result);

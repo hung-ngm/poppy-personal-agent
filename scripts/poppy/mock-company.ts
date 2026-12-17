@@ -59,7 +59,8 @@ function withRequestLog(mock: MockCompany): MockCompany {
         const request = mock.requests.at(-1);
         const ids = mock.violations.slice(before).map((violation) => violation.id);
         const status = request?.status ?? "dropped";
-        console.log([init.method, pathTemplate(url.pathname), status, ...ids].join(" "));
+        const session = request?.headers["poppy-session"] === undefined ? [] : ["session"];
+        console.log([init.method, pathTemplate(url.pathname), status, ...session, ...ids].join(" "));
       }
     },
   };

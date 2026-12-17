@@ -100,3 +100,23 @@ export type PoppyMessageStep = {
 export type PoppyDiscoverResult =
   | { status: "ok"; company: string; name: string; identifier: string; documentVersion: string; conversations: boolean }
   | { status: "error"; code: string; message: string };
+
+export type PoppyApiSearchInput = { domain: string; query?: string; operation?: string; api?: number };
+
+export type PoppyApiCallInput = {
+  domain: string;
+  operation: string;
+  api?: number;
+  params?: Record<string, string | number | boolean>;
+  body?: Record<string, unknown> | unknown[];
+};
+
+export type PoppyApiSearchData = { apis: number; total: number; matched: number; shown: number; detail: boolean };
+
+export type PoppyApiCallData = {
+  httpStatus: number;
+  contentType: string | null;
+  bytes: number;
+  truncated: boolean;
+  resent: number;
+};

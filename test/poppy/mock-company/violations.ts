@@ -36,6 +36,7 @@ export const VIOLATIONS = {
   "extensions.changed_in_session": { rule: "Poppy-Extensions changes within one sid.", source: "spec 1.0:404-411" },
   "extensions.undeclared": { rule: "Poppy-Extensions names an extension the document does not list.", source: "spec 1.0:404-411" },
   "discovery.poppy_header": { rule: "A discovery request carries Poppy-Session or any Poppy-* header.", source: "spec 1.0:419" },
+  "api_document.poppy_header": { rule: "An API description request carries Poppy-Session or any Poppy-* header.", source: "guides 1.0:298-301" },
   "secret.in_url": { rule: "A query string holds a JWT or a request id.", source: "spec 1.0:1197-1199" },
   "retry_after.ignored": { rule: "A request arrives before the Retry-After time.", source: "spec 1.0:1201-1205" },
   "request_id.format": { rule: "A request id breaks the id alphabet or length.", source: "spec 1.0:1548-1553" },

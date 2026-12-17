@@ -4,11 +4,11 @@ export const PROTOCOL_ID = /^[A-Za-z0-9_-]{1,256}$/;
 
 export type LocalIdPrefix = "pco" | "pac" | "pky" | "pss" | "pcv" | "pwt";
 
-export type RequestIdPurpose = "message" | "close";
+export type RequestIdPurpose = "message" | "close" | "api_call";
 
 export type CallScope = { eveSessionId: string; callId: string };
 
-const REQUEST_ID_PREFIXES: Record<RequestIdPurpose, string> = { message: "msg", close: "cls" };
+const REQUEST_ID_PREFIXES: Record<RequestIdPurpose, string> = { message: "msg", close: "cls", api_call: "api" };
 const TOKEN_LENGTH = 22;
 
 export function randomToken(): string {
