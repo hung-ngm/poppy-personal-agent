@@ -4,7 +4,10 @@ import type {
   CompanyText,
   PoppyAccountSummary,
   PoppyAct,
+  OperationModelView,
+  OperationState,
   PoppyApiCallData,
+  PoppyApprovalPark,
   PoppyApiCallInput,
   PoppyApiSearchData,
   PoppyApiSearchInput,
@@ -16,6 +19,7 @@ import type {
   PoppyMessageStep,
   PoppyProposeResponse,
   PoppyInternalAnswer,
+  PoppyPark,
   PoppyReadRequest,
   PoppySignInState,
   PoppyToolResult,
@@ -128,11 +132,36 @@ export async function searchPoppyApi(scope: PoppyCallScope, input: PoppyApiSearc
   }, API_SEARCH_TIMEOUT_MS));
 }
 
-export async function callPoppyApi(scope: PoppyCallScope, input: PoppyApiCallInput): Promise<PoppyInternalAnswer<PoppyApiCallData>> {
-  return resultOf<PoppyInternalAnswer<PoppyApiCallData>>(() => companiesRoute("api/call", {
+export async function callPoppyApi(scope: PoppyCallScope, input: PoppyApiCallInput): Promise<PoppyInternalAnswer<PoppyApiCallData, PoppyPark | PoppyApprovalPark>> {
+  return resultOf<PoppyInternalAnswer<PoppyApiCallData, PoppyPark | PoppyApprovalPark>>(() => companiesRoute("api/call", {
     method: "POST",
     body: JSON.stringify({ ...scope, ...input }),
   }, API_CALL_TIMEOUT_MS), CALL_UNREACHABLE_MESSAGE, CALL_UNREACHABLE_MESSAGE);
+}
+
+export async function fetchPoppyOperations(input: PoppyCallScope & {
+  company?: string; state?: OperationState; limit: number;
+}): Promise<PoppyToolResult<{ operations: OperationModelView[] }>> {
+  const { company, state, limit, ...scope } = input;
+  const query = new URLSearchParams({
+    ...scope,
+    limit: String(limit),
+    ...(company === undefined ? {} : { company }),
+    ...(state === undefined ? {} : { state }),
+  }).toString();
+  return resultOf<PoppyToolResult<{ operations: OperationModelView[] }>>(() => companiesRoute(`operations?${query}`));
+}
+
+export async function fetchOperationResult(input: PoppyCallScope & {
+  operationRowId: string;
+}): Promise<PoppyToolResult<unknown>> {
+  const { operationRowId, ...scope } = input;
+  const query = new URLSearchParams(scope).toString();
+  return resultOf<PoppyToolResult<unknown>>(
+    () => companiesRoute(`operations/${encodeURIComponent(operationRowId)}/result?${query}`),
+    CALL_UNREACHABLE_MESSAGE,
+    CALL_UNREACHABLE_MESSAGE,
+  );
 }
 
 export type PoppySignInInput = { company: string; scopes: string[]; account?: string; userAskedAgain?: boolean };
@@ -200,9 +229,11 @@ export async function waitForReply(io: WaitIo, input: { hasText: boolean; close:
   let reads = input.hasText ? 0 : 1;
   let step = input.hasText ? await io.send(readIndex, budget, deadline) : await io.read(null, readIndex, budget, deadline);
   let interrupted = false;
+  let operationNote: string | undefined;
 
   for (;;) {
     if (step.result.status === "ok") {
+      operationNote ??= step.result.data.operationNote;
       companyText.push(...step.result.companyText);
       budget = Math.max(0, budget - textLength(step.result.companyText));
     }
@@ -222,5 +253,6 @@ export async function waitForReply(io: WaitIo, input: { hasText: boolean; close:
 
   const stoppedBecause = step.next !== "read" ? result.data.stoppedBecause : interrupted ? "interrupted" : "time_limit";
   const closed = committed.result.status === "ok" ? committed.result.data.closed : result.data.closed;
-  return { ...result, data: { ...result.data, stoppedBecause, closed }, companyText };
+  const data = { ...result.data, stoppedBecause, closed, ...(operationNote === undefined ? {} : { operationNote }) };
+  return { ...result, data, companyText };
 }

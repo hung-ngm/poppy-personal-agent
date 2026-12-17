@@ -126,7 +126,7 @@ describe("poppy_api_call after a challenge", () => {
     const k = await setup();
     const parked = await listOrders(k);
     expect(parked).toMatchObject({ status: "park", act: "sign_in", signInId: expect.stringMatching(/^psi_/), url: expect.stringContaining("/poppy/sign-in/psi_") });
-    if (parked.status !== "park") throw new Error("expected a park");
+    if (parked.status !== "park" || parked.act !== "sign_in") throw new Error("expected a sign-in park");
     expect(await k.row(parked.signInId)).toMatchObject({ scopes: "orders:read", followUps: [{ tool: "poppy_api_call", sentAt: null }] });
 
     expect(await listOrders(k)).toEqual(parked);
@@ -144,7 +144,7 @@ describe("poppy_api_call after a challenge", () => {
   it("returns scope_not_granted on a second challenge after sign-in and opens no other attempt", async () => {
     const k = await setup();
     const parked = await listOrders(k);
-    if (parked.status !== "park") throw new Error("expected a park");
+    if (parked.status !== "park" || parked.act !== "sign_in") throw new Error("expected a sign-in park");
     await complete(k, parked.signInId);
     k.intercept(async (request, send) => request.url.pathname === "/shop/orders"
       ? { type: "answered", status: 403, headers: new Headers({ "www-authenticate": "DPoP error=\"insufficient_scope\", scope=\"orders:admin\"" }), body: "{}" }
@@ -181,7 +181,7 @@ describe("poppy_api_call after a challenge", () => {
   it("answers the declined sign-in once, then treats the next run as a fresh call", async () => {
     const k = await setup();
     const parked = await listOrders(k);
-    if (parked.status !== "park") throw new Error("expected a park");
+    if (parked.status !== "park" || parked.act !== "sign_in") throw new Error("expected a sign-in park");
     await cancelSignIn(k.deps, k.alice, parked.signInId);
     expect(await listOrders(k)).toMatchObject({ status: "error", code: "sign_in_declined" });
     expect((await k.row(parked.signInId)).followUps[0]!.sentAt).not.toBeNull();

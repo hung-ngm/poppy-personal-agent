@@ -299,7 +299,7 @@ const TAMPERS: Partial<Record<ViolationId, Tamper>> = {
   "version.changed_in_session": { run: (t) => sendTwice(t, {}, { version: "1.1" }) },
   "version.resend_unchanged": { knobs: { versionUnsupported: true }, run: (t) => sendTwice(t, {}, { session: { sid: token() } }) },
   "extensions.changed_in_session": { run: (t) => sendTwice(t, {}, { extensions: "\"example.com/gift-wrap\";v=\"1\"" }) },
-  "extensions.undeclared": { run: (t) => t.send("GET", EVENTS, { extensions: "\"operations\";v=\"3\"" }) },
+  "extensions.undeclared": { run: (t) => t.send("GET", EVENTS, { extensions: "\"example.com/undeclared\";v=\"1\"" }) },
   "discovery.poppy_header": { run: (t) => t.send("GET", "https://mock.test/.well-known/poppy.json", { session: false, version: "1.0" }) },
   "api_document.poppy_header": { run: (t) => t.send("GET", "https://api.mock.test/openapi.json") },
   "secret.in_url": {

@@ -66,6 +66,7 @@ export type MockKnobs = MockAuthOptions & {
   tokenDown: boolean;
   authDisabled: boolean;
   authorizationCodeGrant: boolean;
+  operations: boolean;
 };
 
 export const DEFAULT_KNOBS: MockKnobs = {
@@ -114,6 +115,7 @@ export const DEFAULT_KNOBS: MockKnobs = {
   tokenDown: false,
   authDisabled: false,
   authorizationCodeGrant: true,
+  operations: true,
   par: "optional",
   dpop: "on",
   rotateRefreshTokens: false,

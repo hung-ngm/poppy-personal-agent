@@ -1,6 +1,6 @@
 import { TransportFailure } from "../../../server/utils/poppy/fetch.ts";
 import type { LookupAll, Transport, TransportInit } from "../../../server/utils/poppy/fetch.ts";
-import { apiDocumentResponse, createShopApi, isShopRequest, RATE_LIMIT_ONCE_S } from "./api.ts";
+import { apiDocumentResponse, createShopApi, isShopRequest, RATE_LIMIT_ONCE_S, SHOP_PATH } from "./api.ts";
 import { mountAuthorizationServer, TOKEN_PREFIXES } from "./authorization-server.ts";
 import type { MockAuthControl, MockAuthServer } from "./authorization-server.ts";
 import { createConversations } from "./conversations.ts";
@@ -10,6 +10,10 @@ import type { MockHosts, MockResponse } from "./discovery.ts";
 import { serveMockCompany } from "./http.ts";
 import { DEFAULT_KNOBS } from "./knobs.ts";
 import type { MockKnobs } from "./knobs.ts";
+import { createOperations, sha256 } from "./operations.ts";
+import type { LedgerOperation } from "./operations.ts";
+import { parseApprovalHeader } from "./approval-header.ts";
+import type { ParsedApproval } from "./approval-header.ts";
 import { createSessionVerifier } from "./session.ts";
 import type { Inbound, ResolveAgent } from "./session.ts";
 import type { Violation, ViolationId } from "./violations.ts";
@@ -30,6 +34,21 @@ export type RecordedRequest = {
   status: number | null;
 };
 
+export type LedgerRequest = {
+  method: string;
+  url: string;
+  bodySha256: string | null;
+  extensions: string | null;
+  idempotencyKey: string | null;
+  session: boolean;
+  approval: ParsedApproval | null;
+  status: number | null;
+};
+
+export type MockLedger = { requests: LedgerRequest[]; operations: LedgerOperation[] };
+
+export const LEDGER_PATH = "/__mock/ledger";
+
 export type MockCompany = {
   origin: string;
   hosts: MockHosts;
@@ -44,6 +63,7 @@ export type MockCompany = {
   resolveAgent: ResolveAgent;
   clock: MockClock;
   auth: MockAuthControl;
+  ledger(): MockLedger;
   serve(options: { port: number }): Promise<{ origin: string; close(): Promise<void> }>;
 };
 
@@ -119,6 +139,7 @@ export function createMockCompany(options: {
   const sessions = createSessionVerifier({ knobs, now: clock.now, resolveAgent: options.resolveAgent, identifier, listedExtensions, violate });
   const challengeHeader = (scope: string) => auth.challengeHeader(scope);
   const shop = createShopApi({ knobs, hosts, challengeHeader });
+  const operations = createOperations({ knobs, now: clock.now, sleep: clock.sleep, violate });
   const conversations = createConversations({ knobs, now: clock.now, sleep: clock.sleep, endpoint: hosts.conversationEndpoint, agent, violate });
 
   const isSessionDestination = (url: URL) => {
@@ -138,8 +159,25 @@ export function createMockCompany(options: {
     if (leaked) violate("secret.in_url", inbound.index, `${inbound.url.pathname} carries a secret in its query`);
   }
 
+  function ledger(): MockLedger {
+    return {
+      requests: requests.filter((request) => request.path !== LEDGER_PATH).map((request) => ({
+        method: request.method,
+        url: request.url,
+        bodySha256: sha256(request.bodyBytes),
+        extensions: request.headers["poppy-extensions"] ?? null,
+        idempotencyKey: request.headers["idempotency-key"] ?? null,
+        session: request.headers["poppy-session"] !== undefined,
+        approval: parseApprovalHeader(request.headers["poppy-approval"] ?? null),
+        status: request.status,
+      })),
+      operations: operations.ledger(),
+    };
+  }
+
   async function respond(inbound: Inbound): Promise<MockResponse> {
     const { url, headers } = inbound;
+    if (inbound.method === "GET" && url.pathname === LEDGER_PATH) return json(200, ledger());
     checkUrlForSecrets(inbound);
     const oauth = auth.handle(inbound);
     if (oauth) return oauth;
@@ -202,6 +240,8 @@ export function createMockCompany(options: {
       redirectTargets.add(location);
       return { kind: "answer", status: 307, headers: { location }, body: "" };
     }
+    const shopPath = url.pathname.slice(SHOP_PATH.length);
+    if (isShopRequest(hosts, url) && operations.matches(shopPath)) return operations.handle(inbound, shopPath, checked.access);
     if (isShopRequest(hosts, url)) return shop.handle(inbound, checked.access);
     return conversations.handle(inbound, verified.session, checked.access);
   }
@@ -244,6 +284,7 @@ export function createMockCompany(options: {
     get auth(): MockAuthControl {
       return auth;
     },
+    ledger,
     serve: (serveOptions) => serveMockCompany(mock, serveOptions),
   };
   const auth: MockAuthServer = mountAuthorizationServer(mock, knobs);

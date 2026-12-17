@@ -143,6 +143,8 @@ describe("the Mock Company's OpenAPI document", () => {
       { id: "addToCart", method: "POST", path: "/cart/items", server: shop, signedIn: false, unsupported: null, params: [] },
       { id: "listOrders", method: "GET", path: "/orders", server: shop, signedIn: true, unsupported: null, params: [] },
       { id: "addOrderNote", method: "POST", path: "/orders/{id}/note", server: shop, signedIn: true, unsupported: null, params: ["path:id*"] },
+      { id: "requestExchange", method: "POST", path: "/orders/{order_id}/exchanges", server: shop, signedIn: false, unsupported: null, params: ["path:order_id*"] },
+      { id: "getExchange", method: "GET", path: "/orders/{order_id}/exchanges/{operation_id}", server: shop, signedIn: false, unsupported: null, params: ["path:order_id*", "path:operation_id*"] },
       { id: "postReview", method: "POST", path: "/reviews", server: shop, signedIn: false, unsupported: "remote_ref", params: [] },
       {
         id: "exportConversations",
@@ -190,7 +192,7 @@ describe("the Mock Company's OpenAPI document", () => {
     const { deps, alice, company, documentFetches } = await mockSetup();
     const results = await Promise.all(Array.from({ length: 10 }, () => loadApiIndex(deps, company, alice)));
     expect(documentFetches()).toHaveLength(1);
-    for (const result of results) expect(indexOf(result).operations).toHaveLength(10);
+    for (const result of results) expect(indexOf(result).operations).toHaveLength(12);
   });
 
   it("answers no_openapi when the Company lists only other API types", async () => {

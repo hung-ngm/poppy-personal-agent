@@ -11,7 +11,7 @@ import type { CompanyAnswer, CompanyUrl, SessionTarget, WireStep } from "./engin
 import { parseJsonStrict } from "./fetch";
 import { newLocalId, PROTOCOL_ID, requestIdFor } from "./ids";
 import { ensureSession } from "./sessions";
-import { implementedFor } from "./versions";
+import { declaredExtensionsFor, implementedFor, OPERATIONS_EXTENSION } from "./versions";
 
 export type ConversationCall = PoppyCallScope & { added: AddedCompanyRow; company: CompanyRow; accountId?: string | null };
 
@@ -25,7 +25,11 @@ export type ConversationStep = {
   heldMs: number;
   newEvents: number;
   deferredText: boolean;
+  operationAsked: boolean;
 };
+
+export const CONVERSATION_OPERATION_NOTE = "The Company asked for the User's Approval inside the conversation. "
+  + "This deployment approves only API requests, so nothing was approved and nothing was performed.";
 
 export const POST_WAIT_S = 20;
 export const MAX_PAGES = 10;
@@ -278,23 +282,36 @@ async function readPages(
   return { pages, startCursor, missed, heldMs };
 }
 
-type EventEntry = { id: string; known: boolean; text: CompanyText | null; signIn: boolean; signInScopes: string[] | null; direct: boolean };
+type EventEntry = {
+  id: string; known: boolean; text: CompanyText | null; signIn: boolean; signInScopes: string[] | null; direct: boolean; operation: boolean;
+};
+
+function declaresOperations(company: CompanyRow): boolean {
+  return declaredExtensionsFor(company.document.extensions).some(({ name }) => name === OPERATIONS_EXTENSION.name);
+}
+
+function carriesOperation(message: JsonObject): boolean {
+  const extensions = message.extensions;
+  return isObject(extensions) && isObject(extensions.operations) && isObject(extensions.operations.operation);
+}
 
 function entriesFor(call: ConversationCall, conversation: ConversationRow, pages: readonly ReadPage[]): EventEntry[] {
   const known = new Set(conversation.handledEventIds);
   const sent = new Set(conversation.sentRequestIds);
   const company = call.added.requestedDomain;
+  const operations = declaresOperations(call.company);
   const entries: EventEntry[] = [];
   for (const event of pages.flatMap((page) => page.events)) {
     if (!isObject(event)) continue;
     const id = protocolId(event.id);
     if (id === null) continue;
-    const entry: EventEntry = { id, known: known.has(id), text: null, signIn: false, signInScopes: null, direct: false };
+    const entry: EventEntry = { id, known: known.has(id), text: null, signIn: false, signInScopes: null, direct: false, operation: false };
     known.add(id);
     entries.push(entry);
     if (entry.known) continue;
     if (event.type === "message" && isObject(event.message) && !sent.has(String(event.message.id))) {
       entry.text = toCompanyText(company, messageText(event.message as CompanyMessage));
+      entry.operation = operations && carriesOperation(event.message);
     }
     if (event.type === "authorization") {
       entry.signIn = true;
@@ -350,6 +367,7 @@ async function handleRead(
     heldMs: read.heldMs,
     newEvents: handled.length,
     deferredText: deferredIndex !== -1,
+    operationAsked: handled.some((entry) => entry.operation),
   };
 }
 

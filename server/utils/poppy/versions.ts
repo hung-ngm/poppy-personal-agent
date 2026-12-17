@@ -2,7 +2,8 @@ export const IMPLEMENTED_VERSIONS = ["1.0"] as const;
 export type ImplementedVersion = (typeof IMPLEMENTED_VERSIONS)[number];
 
 export type DeclaredExtension = { name: string; version: string };
-export const SUPPORTED_EXTENSIONS: readonly DeclaredExtension[] = [];
+export const OPERATIONS_EXTENSION: DeclaredExtension = { name: "operations", version: "3" };
+export const SUPPORTED_EXTENSIONS: readonly DeclaredExtension[] = [OPERATIONS_EXTENSION];
 
 export type VersionChoice = { documentVersion: string; documentUrl: string | null; send: ImplementedVersion };
 

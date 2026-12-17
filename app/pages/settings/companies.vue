@@ -203,6 +203,13 @@ async function signOutOf(account: PoppyAccountRow, row: PoppyCompanyRow) {
           </SettingsSection>
 
           <SettingsSection
+            title="Operations"
+            description="Everything your Companies asked you to approve, newest first."
+          >
+            <PoppyOperationsList />
+          </SettingsSection>
+
+          <SettingsSection
             v-if="waiting.length > 0"
             title="Waiting for you"
           >

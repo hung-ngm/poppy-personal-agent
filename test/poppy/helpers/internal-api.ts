@@ -1,10 +1,11 @@
 import { vi } from "vitest";
 import { callApi, searchApi } from "../../../server/utils/poppy/api-call";
-import { listCompaniesForTool, proposeCompany } from "../../../server/utils/poppy/added-companies";
+import { findAddedCompany, listCompaniesForTool, proposeCompany } from "../../../server/utils/poppy/added-companies";
 import type { PoppyDeps } from "../../../server/utils/poppy/deps";
+import { listOperationsForModel, operationResult } from "../../../server/utils/poppy/operation-view";
 import { readSignInState, requestSignIn } from "../../../server/utils/poppy/sign-in";
 import { isPoppyCallbackUrl, storeCallbackUrl, waitState } from "../../../server/utils/poppy/waits";
-import type { PoppyAct, PoppyApiCallInput, PoppyCallScope } from "../../../shared/types/poppy";
+import type { OperationState, PoppyAct, PoppyApiCallInput, PoppyCallScope } from "../../../shared/types/poppy";
 
 export const TEST_INTERNAL_SECRET = "internal-test-secret";
 
@@ -45,6 +46,19 @@ export function serveInternalApi(deps: PoppyDeps | null): InternalCall[] {
     if (method === "GET" && signIn) {
       const state = await readSignInState(deps, call.query.userId!, decodeURIComponent(signIn[1]!));
       return state ? json(200, state) : json(404, {});
+    }
+    if (method === "GET" && path === "operations") {
+      const { userId, company, state, limit } = call.query;
+      const found = company === undefined ? null : await findAddedCompany(deps, userId!, company);
+      if (company !== undefined && !found) return json(200, { status: "error", code: "company_not_added", message: "not added" });
+      const query = { userId: userId!, company, state: state as OperationState | undefined, limit: Number(limit ?? 20) };
+      const { operations, companyText } = await listOperationsForModel(deps, query, found?.added.id ?? null);
+      return json(200, { status: "ok", company: found?.company.domain ?? null, data: { operations }, companyText });
+    }
+    const result = /^operations\/([^/]+)\/result$/.exec(path);
+    if (method === "GET" && result) {
+      const answer = await operationResult(deps, call.query.userId!, decodeURIComponent(result[1]!));
+      return answer ? json(200, answer) : json(404, {});
     }
     if (method === "GET" && wait && !wait[3]) {
       const state = await waitState(deps, wait[1] as PoppyAct, wait[2]!, call.query.userId!);

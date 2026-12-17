@@ -21,7 +21,7 @@ import type { WireRow } from "./wire-log";
 export type WireStep =
   | "poppy_json" | "supported_version" | "protected_resource" | "authorization_server"
   | "conversation_start" | "conversation_message" | "conversation_events" | "conversation_close"
-  | "api_document" | "api_call"
+  | "api_document" | "api_call" | "operation_send" | "operation_lookup"
   | "oauth_par" | "oauth_token" | "oauth_revoke";
 
 export type CompanyUrl = {

@@ -5,6 +5,7 @@ import { poppyDeps } from "./deps";
 import type { PoppyDeps } from "./deps";
 import { guardIdentityOrigin } from "./identity";
 import type { LoginSessionUserId } from "./login-session-brand";
+import { OperationActError } from "./operations";
 
 export type { LoginSessionUserId } from "./login-session-brand";
 
@@ -16,6 +17,23 @@ export async function requireLoginSessionUser(event: H3Event): Promise<LoginSess
     throw createError({ statusCode: 403, statusMessage: "Forbidden" });
   }
   return await requireSessionUserId(event) as LoginSessionUserId;
+}
+
+export async function requireOperationCaller(event: H3Event, act: "read" | "act"): Promise<{ deps: PoppyDeps; userId: LoginSessionUserId }> {
+  const userId = await requireLoginSessionUser(event);
+  if (act === "act" && getRequestHeader(event, "origin") === undefined) throw createError({ statusCode: 403, statusMessage: "Forbidden" });
+  const deps = await poppyDeps();
+  if (!deps) throw createError({ statusCode: 404, statusMessage: "Not Found" });
+  return { deps, userId };
+}
+
+export function operationHttpError(error: unknown): unknown {
+  if (!(error instanceof OperationActError)) return error;
+  return createError({
+    statusCode: error.statusCode,
+    statusMessage: error.statusCode === 404 ? "Not Found" : "The Operation cannot take this action",
+    data: { code: error.code, view: error.view },
+  });
 }
 
 export async function signInPageCaller(event: H3Event): Promise<{ deps: PoppyDeps; userId: string; sessionId: string }> {

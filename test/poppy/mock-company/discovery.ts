@@ -108,7 +108,10 @@ export function poppyDocument(knobs: MockKnobs, hosts: MockHosts, servedHost: st
       ],
     },
     apis: (knobs.profile?.apis ?? DEFAULT_APIS).map((api) => ({ ...api, url: `${hosts.scheme}//${hosts.api}${api.url}` })),
-    extensions: { "example.com/gift-wrap": [{ version: "1", endpoint: `${hosts.scheme}//${hosts.api}/gift-wrap` }] },
+    extensions: {
+      "example.com/gift-wrap": [{ version: "1", endpoint: `${hosts.scheme}//${hosts.api}/gift-wrap` }],
+      ...(knobs.operations ? { operations: [{ version: "3" }] } : {}),
+    },
     unknown_field: { ignored: true },
   };
 }

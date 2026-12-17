@@ -7,7 +7,12 @@ import type { MockKnobs } from "./knobs.ts";
 import type { Inbound, VerifiedSession } from "./session.ts";
 import type { ViolationId } from "./violations.ts";
 
-export type MockReply = { text: string; data?: Record<string, unknown>; author?: { type: string; name?: string } };
+export type MockReply = {
+  text: string;
+  data?: Record<string, unknown>;
+  extensions?: Record<string, unknown>;
+  author?: { type: string; name?: string };
+};
 
 export type MockAgentScript = MockReply[];
 
@@ -94,6 +99,7 @@ export function createConversations(context: ConversationContext) {
         author: reply.author ?? { type: "agent" },
         text,
         ...(reply.data ? { data: reply.data } : {}),
+        ...(reply.extensions ? { extensions: reply.extensions } : {}),
       }));
     }
     if (knobs.unknownEventType) conversation.events.push(event("mystery_event", { detail: "an event type from a later version" }));
