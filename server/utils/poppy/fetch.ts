@@ -81,28 +81,30 @@ for (const [network, prefix] of [
   ["fc00::", 7],
   ["fe80::", 10],
   ["ff00::", 8],
+  ["64:ff9b::", 32],
 ] as const) BLOCKED.addSubnet(network, prefix, "ipv6");
 
-const IPV4_MAPPED_DOTTED = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i;
-const IPV4_MAPPED_HEX = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i;
+const CARRIES_IPV4 = /^(?:::ffff:|64:ff9b::)(?:(?:([0-9a-f]{1,4}):)?([0-9a-f]{1,4}))?$/;
 const DNS_FAILURE_CODES = new Set(["ENOTFOUND", "EAI_AGAIN", "EAI_FAIL", "EAI_NODATA", "EAI_NONAME"]);
 
 function bare(address: string): string {
   return address.replace(/^\[|\]$/g, "");
 }
 
+function carriedIpv4(canonicalIpv6: string): string | undefined {
+  const match = CARRIES_IPV4.exec(canonicalIpv6);
+  if (!match) return undefined;
+  const high = Number.parseInt(match[1] ?? "0", 16);
+  const low = Number.parseInt(match[2] ?? "0", 16);
+  return [high >> 8, high & 255, low >> 8, low & 255].join(".");
+}
+
 export function blockedAddress(address: string): string | undefined {
   const plain = bare(address);
   const family = isIP(plain);
   if (family === 0) return undefined;
-  const mapped = IPV4_MAPPED_DOTTED.exec(plain);
-  if (mapped) return blockedAddress(mapped[1]!);
-  const mappedHex = IPV4_MAPPED_HEX.exec(plain);
-  if (mappedHex) {
-    const high = Number.parseInt(mappedHex[1]!, 16);
-    const low = Number.parseInt(mappedHex[2]!, 16);
-    return blockedAddress([high >> 8, high & 255, low >> 8, low & 255].join("."));
-  }
+  const carried = family === 6 ? carriedIpv4(new URL(`http://[${plain}]/`).hostname.slice(1, -1)) : undefined;
+  if (carried !== undefined) return blockedAddress(carried);
   if (!BLOCKED.check(plain, family === 4 ? "ipv4" : "ipv6")) return undefined;
   if (plain.startsWith("127.") || plain === "::1") return `${plain} is a loopback address`;
   if (plain.startsWith("169.254.") || /^fe[89ab]/i.test(plain)) return `${plain} is a link-local address`;

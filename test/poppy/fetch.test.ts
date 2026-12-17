@@ -59,7 +59,7 @@ describe("safe fetcher refusals", () => {
     expect(await safeFetch(get("https://mock.test:443/x"))).toMatchObject({ type: "answered", status: 200 });
   });
 
-  it.each(["127.0.0.1", "10.0.0.5", "169.254.169.254", "::1", "fc00::1", "::ffff:10.0.0.1", "::ffff:a00:1", "0.0.0.0"])(
+  it.each(["127.0.0.1", "10.0.0.5", "169.254.169.254", "::1", "fc00::1", "::ffff:10.0.0.1", "::ffff:a00:1", "0.0.0.0", "64:ff9b::a00:1", "64:ff9b::10.0.0.1", "64:ff9b:0:0:0:0:a9fe:a9fe", "0064:FF9B::7F00:1", "64:ff9b::1", "64:ff9b:1::808:808"])(
     "refuses a host that resolves to %s",
     async (address) => {
       const refusing = createSafeFetch({ lookup: async () => [PUBLIC_ADDRESS, address], transport });
@@ -75,6 +75,15 @@ describe("safe fetcher refusals", () => {
     expect(blockedAddress("10.0.0.5")).toMatch(/private or reserved/);
     expect(blockedAddress(PUBLIC_ADDRESS)).toBeUndefined();
     expect(blockedAddress("2606:4700::1111")).toBeUndefined();
+  });
+
+  it("checks the IPv4 address a NAT64 address carries", () => {
+    expect(blockedAddress("64:ff9b::7f00:1")).toMatch(/loopback/);
+    expect(blockedAddress("64:ff9b::a9fe:a9fe")).toMatch(/link-local/);
+    expect(blockedAddress("64:ff9b::c0a8:101")).toMatch(/private or reserved/);
+    expect(blockedAddress("64:ff9b::808:808")).toBeUndefined();
+    expect(blockedAddress("64:ff9b::8.8.8.8")).toBeUndefined();
+    expect(blockedAddress("64:ff9b:1::808:808")).toMatch(/private or reserved/);
   });
 });
 
